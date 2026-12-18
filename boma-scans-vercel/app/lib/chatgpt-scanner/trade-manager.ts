@@ -1,7 +1,5 @@
-import {TARGET_EXIT_WEIGHTS} from "@/app/before-telegram/_src/lib/target-policy";
-import { quoteIsFresh } from "@/app/before-telegram/_src/lib/quote-safety";
-import type { Bias, MarketAnalysis, TakeProfitLevel, TradingStyle } from "@/app/before-telegram/_src/lib/market";
-import { ADAPTIVE_STYLE_MAX_LEVERAGE } from "@/app/before-telegram/_src/lib/leverage";
+import type { Bias, MarketAnalysis, TakeProfitLevel, TradingStyle } from "@/app/lib/chatgpt-scanner/market";
+import { ADAPTIVE_STYLE_MAX_LEVERAGE } from "@/app/lib/chatgpt-scanner/leverage";
 
 export type TradeMode = "PAPER" | "MANUAL_LIVE";
 export type TradeStatus = "OPEN" | "CLOSED";
@@ -41,7 +39,6 @@ export type TrackedTrade = {
   realizedPnl: number;
   tp1Taken: boolean;
   tp2Taken: boolean;
-  tp2TakenAt?: number;
   tp3Taken: boolean;
   tp4Taken: boolean;
   tp5Taken: boolean;
@@ -130,7 +127,7 @@ export function parseStoredTrades(raw: string | null): TrackedTrade[] {
         const tp3 = finitePositive(value.tp3);
         if (
           typeof value.id !== "string" ||
-          !/^[A-Z0-9]{1,24}USDT$/.test(String(value.symbol ?? "")) ||
+          !/^[A-Z0-9]{2,24}USDT$/.test(String(value.symbol ?? "")) ||
           !isBias(value.side) ||
           !isStyle(value.style) ||
           !entryPrice ||
@@ -190,7 +187,6 @@ export function parseStoredTrades(raw: string | null): TrackedTrade[] {
           realizedPnl: Number.isFinite(Number(value.realizedPnl)) ? Number(value.realizedPnl) : 0,
           tp1Taken: Boolean(value.tp1Taken),
           tp2Taken: Boolean(value.tp2Taken),
-          tp2TakenAt: finitePositive(value.tp2TakenAt) || undefined,
           tp3Taken: Boolean(value.tp3Taken),
           tp4Taken: Boolean(value.tp4Taken),
           tp5Taken: Boolean(value.tp5Taken),
@@ -227,7 +223,7 @@ export function createTrackedTrade(input: {
 }) {
   const openedAt = input.openedAt ?? Date.now();
   return {
-    targetWeights: [...(input.targetWeights ?? TARGET_EXIT_WEIGHTS)],
+    targetWeights: input.targetWeights ? [...input.targetWeights] : undefined,
     entrySnapshot: input.entrySnapshot ? { ...input.entrySnapshot, reasons: [...input.entrySnapshot.reasons], targets: input.entrySnapshot.targets.map(target => ({...target, sources: [...target.sources]})) } : undefined,
     id:
       "trade-" +
@@ -307,7 +303,7 @@ export function getPortfolioGuard(
   const openRisk = open.reduce((total, trade) => total + tradeOpenRisk(trade), 0);
   const openRiskPct = accountEquity > 0 ? (openRisk / accountEquity) * 100 : 0;
   const reasons: string[] = [];
-  if (!Number.isFinite(accountEquity) || accountEquity <= 0) reasons.push("Set a valid account equity before opening a tracked setup.");
+  if (accountEquity <= 0) reasons.push("Set a valid account equity before opening a tracked setup.");
   if (open.length >= 3) reasons.push("Three open positions is the medium-risk portfolio limit.");
   if (proposedSide && open.filter((trade) => trade.side === proposedSide).length >= 2) {
     reasons.push("Two same-direction crypto positions already use the correlation allowance.");
@@ -335,9 +331,7 @@ export function evaluateTrade(
   priceUpdatedAt: number,
   analysis: MarketAnalysis | null,
   now = Date.now(),
-  markPrice = currentPrice,
 ): TradeSnapshot {
-  if (analysis && now >= analysis.executionPlan.expiresAt) analysis = null;
   const price = finitePositive(currentPrice) || trade.entryPrice;
   const initialRisk = Math.max(
     Math.abs(trade.entryPrice - trade.initialStop),
@@ -351,7 +345,7 @@ export function evaluateTrade(
   const pnlPct = notional ? (pnl / notional) * 100 : 0;
   const marginRoiPct = margin ? (pnl / margin) * 100 : 0;
   const rMultiple = move / initialRisk;
-  const stale = !finitePositive(currentPrice) || !quoteIsFresh(priceUpdatedAt, now);
+  const stale = !priceUpdatedAt || now - priceUpdatedAt > PRICE_STALE_AFTER_MS;
   const ageMinutes = Math.max(0, (now - trade.openedAt) / 60_000);
   const hitTp1 = levelReached(trade.side, price, trade.tp1);
   const hitTp2 = levelReached(trade.side, price, trade.tp2);
@@ -374,32 +368,35 @@ export function evaluateTrade(
     analysis &&
       (analysis.bias !== trade.side || oppositeStructure || analysis.regime === "VOLATILE"),
   );
-  const liquidationReference = finitePositive(markPrice) || price;
   const liquidationBufferPct = trade.liquidationPrice
-    ? (Math.abs(liquidationReference - trade.liquidationPrice) / liquidationReference) * 100
+    ? (Math.abs(price - trade.liquidationPrice) / price) * 100
     : null;
   const liquidationBreached = Boolean(
     trade.liquidationPrice &&
       (trade.side === "LONG"
-        ? liquidationReference <= trade.liquidationPrice
-        : liquidationReference >= trade.liquidationPrice),
+        ? price <= trade.liquidationPrice
+        : price >= trade.liquidationPrice),
   );
   const atr = Math.max(analysis?.metrics.atr ?? trade.atrAtEntry, initialRisk * 0.5);
   let suggestedStop = trade.stop;
-  const freshProtectiveStructure = Boolean(analysis && trendSupports &&
-    analysis.executionPlan.confirmationTime && analysis.executionPlan.confirmationTime > trade.openedAt &&
-    now < analysis.executionPlan.expiresAt && analysis.metrics.confirmedCandleTime > trade.openedAt);
-  const structuralCandidate = analysis?.stop ?? trade.stop;
-  // A price reaching +0.75R (or a close TP1) does not create a protective swing.
-  // Tightening needs a realized partial and later confirmed structure, with room
-  // between the stop and current price. Existing stops can only tighten.
-  const protectsGain = trade.side === "LONG" ? structuralCandidate >= trade.entryPrice : structuralCandidate <= trade.entryPrice;
-  const leavesRetestRoom = trade.side === "LONG" ? price - structuralCandidate >= atr * 0.6 : structuralCandidate - price >= atr * 0.6;
-  if (!stale && trade.tp1Taken && freshProtectiveStructure && protectsGain && leavesRetestRoom) {
-    suggestedStop = trade.side === "LONG" ? Math.max(trade.stop, structuralCandidate) : Math.min(trade.stop, structuralCandidate);
+  if (hitTp4 || trade.tp4Taken) {
+    suggestedStop =
+      trade.side === "LONG"
+        ? Math.max(trade.entryPrice, price - atr * 0.6)
+        : Math.min(trade.entryPrice, price + atr * 0.6);
+  } else if (hitTp3 || trade.tp3Taken) {
+    suggestedStop =
+      trade.side === "LONG"
+        ? Math.max(trade.entryPrice, price - atr * 0.8)
+        : Math.min(trade.entryPrice, price + atr * 0.8);
+  } else if (hitTp2 || trade.tp2Taken) {
+    suggestedStop =
+      trade.side === "LONG"
+        ? Math.max(trade.entryPrice, price - atr)
+        : Math.min(trade.entryPrice, price + atr);
+  } else if (hitTp1 || trade.tp1Taken || rMultiple >= 0.75) {
+    suggestedStop = trade.entryPrice;
   }
-  const canTighten = trade.side === "LONG" ? suggestedStop > trade.stop : suggestedStop < trade.stop;
-  const weights = trade.targetWeights ?? [20, 20, 20, 15, 25];
 
   let action: TradeAdviceAction = "HOLD TO PLAN";
   let severity: TradeSnapshot["severity"] = "neutral";
@@ -437,32 +434,26 @@ export function evaluateTrade(
     action = "TAKE PARTIAL";
     severity = "positive";
     headline = "TP1 reached — bank the first tranche";
-    detail = "Take " + weights[0] + "% of the original size. Keep the protective stop until a later confirmed structure supports tightening; a TP1 touch alone is not a breakeven trigger.";
+    detail = "Take 20% of the original size, then move the protective stop to breakeven.";
     exitLevel = 1;
   } else if (hitTp2 && !trade.tp2Taken) {
     action = "TAKE PARTIAL";
     severity = "positive";
     headline = "TP2 reached — lock the second tranche";
-    detail = "Take " + weights[1] + "% of the original size. Tighten the remainder only behind a confirmed protective structure.";
+    detail = "Take another 20% and trail the remainder by roughly 1 ATR.";
     exitLevel = 2;
   } else if (hitTp3 && !trade.tp3Taken) {
     action = "TAKE PARTIAL";
     severity = "positive";
     headline = "TP3 reached — the central objective traded";
-    detail = "Take " + weights[2] + "% of the original size. Review the suggested structural stop for the remainder.";
+    detail = "Take another 20% and trail behind confirmed structure by roughly 0.8 ATR.";
     exitLevel = 3;
   } else if (hitTp4 && !trade.tp4Taken) {
     action = "TAKE PARTIAL";
     severity = "positive";
     headline = "TP4 reached — protect the runner";
-    detail = "Take " + weights[3] + "% of the original size and protect the runner behind confirmed structure.";
+    detail = "Take 15% and trail the remaining position tightly behind confirmed structure.";
     exitLevel = 4;
-  } else if (trade.tp2Taken && !trade.tp3Taken &&
-    ((trade.side === "LONG" ? price <= trade.tp1 : price >= trade.tp1) ||
-      (trade.tp2TakenAt && now-trade.tp2TakenAt >= (trade.style === "SCALP" ? 15 : trade.style === "DAY" ? 120 : 720)*60000))) {
-    action = "CLOSE REMAINDER"; severity = "warning";
-    headline = "Primary profit banked — protect the remainder";
-    detail = "After TP2, price returned to TP1 or the runner timed out. Close the remainder instead of waiting for TP3–TP5.";
   } else if (trendAgainst && (rMultiple < 0.5 || oppositeStructure)) {
     action = "REDUCE / EXIT";
     severity = "critical";
@@ -473,17 +464,18 @@ export function evaluateTrade(
     severity = "warning";
     headline = "The trade has exceeded its time allowance";
     detail = "Momentum has not delivered at least +0.5R within the style’s holding window.";
-  } else if (canTighten) {
+  } else if (rMultiple >= 0.75 || trade.tp1Taken) {
     action = "PROTECT PROFIT";
     severity = "positive";
     headline = trendSupports ? "Trend still supports holding" : "Protect the open gain";
-    detail = "A later confirmed structure supports the displayed tighter stop. Check it on Bybit; do not automatically move to breakeven or loosen an existing stop.";
+    detail =
+      suggestedStop === trade.entryPrice
+        ? "Move the stop to breakeven and hold only while the structure remains valid."
+        : "Trail behind confirmed structure and never loosen the suggested stop.";
   }
 
   let marginAdvice = "NO ADD — wait for at least +1.5R and fresh trend confirmation.";
-  if (stale || invalidated || liquidationBreached || action === "EXIT NOW" || action === "CLOSE REMAINDER" || action === "REDUCE / EXIT") {
-    marginAdvice = "NO ADD — resolve the stale data or exit condition before considering any new risk.";
-  } else if (rMultiple < 0) {
+  if (rMultiple < 0) {
     marginAdvice = "NO ADD — never add margin or size to rescue a losing trade.";
   } else if (trade.leverage > ADAPTIVE_STYLE_MAX_LEVERAGE[trade.style]) {
     marginAdvice =
@@ -496,10 +488,10 @@ export function evaluateTrade(
     rMultiple >= 1.5 &&
     trendSupports &&
     trade.tp1Taken &&
-    (trade.side === "LONG" ? trade.stop >= trade.entryPrice : trade.stop <= trade.entryPrice)
+    suggestedStop === trade.entryPrice
   ) {
     marginAdvice =
-      "PYRAMID ELIGIBLE — add size only after TP1 is realized, the existing stop already protects entry, and added account risk stays at or below 0.25%.";
+      "PYRAMID ELIGIBLE — add size only after TP1 is realized, the stop is at breakeven, and added account risk stays at or below 0.25%.";
   }
 
   const next = !trade.tp1Taken
@@ -550,7 +542,6 @@ export function applyPartialExit(
     realizedPnl: trade.realizedPnl + realized,
     tp1Taken: trade.tp1Taken || level === 1,
     tp2Taken: trade.tp2Taken || level === 2,
-    tp2TakenAt: level === 2 ? Date.now() : trade.tp2TakenAt,
     tp3Taken: trade.tp3Taken || level === 3,
     tp4Taken: trade.tp4Taken || level === 4,
     tp5Taken: trade.tp5Taken || level === 5,
@@ -566,7 +557,6 @@ export function closeTrackedTrade(
   exitPrice: number,
   reason = "MANUAL",
 ) {
-  if (trade.status === "CLOSED" || !Number.isFinite(exitPrice) || exitPrice <= 0) return trade;
   const closedQuantity = trade.quantity * (trade.remainingPct / 100);
   const realized = signedMove(trade.side, trade.entryPrice, exitPrice) * closedQuantity;
   return {

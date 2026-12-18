@@ -1,4 +1,6 @@
 "use client";
+import { melbourneStamp } from "@/app/lib/chatgpt-scanner/melbourne-time";
+
 
 import {
   FormEvent,
@@ -29,7 +31,6 @@ import {
   Loader2,
   Lock,
   Radar,
-  Fish,
   Radio,
   RefreshCw,
   Search,
@@ -61,45 +62,26 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { MarketChart } from "@/app/components/market-chart";
-import { TradeManager } from "@/app/components/trade-manager";
-import { OpportunityRow } from "@/app/components/opportunity-row";
-import { useAccountSync } from "@/app/components/use-account-sync";
-import { mergeHistory, candleFeedFresh } from "@/app/lib/candle-history";
-import { lockedPlanFailure, cancelLockedAnalysis, type LockedPlan } from "@/app/lib/locked-plan";
-import { EntryInstructions } from "@/app/components/entry-instructions";
-import { entryExecutionBlocker } from "@/app/lib/entry-execution";
-import { LiveValue } from "@/app/components/live-value";
-import { SignalCenter, type SignalTab } from "@/app/components/signal-center";
-import { TelegramPanel } from "@/app/components/telegram-panel";
-import { snapshotSignal } from "@/app/lib/signal-alerts";
-import { entryCall, parseArmedPlans, parseMonitoredSymbols, type ArmedPlan } from "@/app/lib/trigger-monitor";
-import { DEFAULT_TARGET_STYLE, type TargetStyle } from "@/app/lib/target-policy";
-import { useTriggerMonitor } from "@/app/components/use-trigger-monitor";
-import { MonitorRail, type RailItem } from "@/app/components/monitor-rail";
-import { compactSignalLines } from "@/app/lib/signal-alerts";
-import { Section } from "@/app/components/section";
-import { PositioningPanel, type PositioningTarget } from "@/app/components/positioning-panel";
-import { usePositioning } from "@/app/components/use-positioning";
-import { WhalesView } from "@/app/components/whales-view";
-import { readView, VIEW_EVENT, type SystemView } from "@/app/components/system-switch";
-import type { SignalReview } from "@/app/lib/ai-review";
-import { toast as notify } from "sonner";
-import { useSignalAlerts } from "@/app/components/use-signal-alerts";
-import type { SignalSnapshot } from "@/app/lib/signal-alerts";
+import { MarketChart } from "@/app/components/chatgpt-scanner/market-chart";
+import { TradeManager } from "@/app/components/chatgpt-scanner/trade-manager";
+import { OpportunityRow } from "@/app/components/chatgpt-scanner/opportunity-row";
+import { LiveValue } from "@/app/components/chatgpt-scanner/live-value";
+import { SignalCenter, type SignalTab } from "@/app/components/chatgpt-scanner/signal-center";
+import { useSignalAlerts } from "@/app/components/chatgpt-scanner/use-signal-alerts";
+import type { SignalSnapshot } from "@/app/lib/chatgpt-scanner/signal-alerts";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
-import type { FlexibilityMode } from "@/app/lib/entry-policy";
+import type { FlexibilityMode } from "@/app/lib/chatgpt-scanner/entry-policy";
 import {
   Candle,
   MarketInstrument,
   MarketTicker,
   ScannerRow,
   STYLE_CONFIG,
+  STYLE_LIQUIDITY_FLOOR,
   TIMEFRAMES,
-  INTERVAL_MS,
   TradingStyle,
   analyzeBtcRelationship,
   analyzeMarket,
@@ -114,16 +96,17 @@ import {
   formatPrice,
   generateDemoCandles,
   normalizeTicker,
-  scannerRowFromAnalysis, SCAN_TURNOVER_FLOOR } from "@/app/lib/market";
+  scannerRowFromAnalysis,
+} from "@/app/lib/chatgpt-scanner/market";
 import {
   ADAPTIVE_STYLE_MAX_LEVERAGE,
   buildAdaptiveLeveragePlan,
-} from "@/app/lib/leverage";
+} from "@/app/lib/chatgpt-scanner/leverage";
 import {
   MEDIUM_RISK_MAX_OPEN_RISK_PCT,
   getMediumRiskShortlist,
   isMediumRiskTake,
-} from "@/app/lib/recommendations";
+} from "@/app/lib/chatgpt-scanner/recommendations";
 
 type FeedStatus = "CONNECTING" | "LIVE" | "POLLING" | "OFFLINE";
 type ScannerMode = "LIVE" | "OFFLINE";
@@ -156,7 +139,6 @@ const AUTO_SCAN_INTERVALS = [
   { minutes: 15, label: "15 min" },
   { minutes: 30, label: "30 min" },
   { minutes: 60, label: "1 hour" },
-  { minutes: 180, label: "3 hours" },
 ] as const;
 type AutoScanMinutes = (typeof AUTO_SCAN_INTERVALS)[number]["minutes"];
 const AUTO_SCAN_INTERVAL_STORAGE_KEY = "boma-scans:auto-scan-minutes";
@@ -185,8 +167,6 @@ async function mapWithConcurrency<T, R>(
   );
   return results;
 }
-
-import { acceptQuote, quoteIsFresh } from "@/app/lib/quote-safety";
 
 function mergeTickerDelta(
   previous: MarketTicker | null,
@@ -325,22 +305,13 @@ function MetricCard({
 
 
 export default function Home() {
-  const [loadedMarket, setLoadedMarket] = useState("");
-  const [historyReload, setHistoryReload] = useState(0);
-  const quoteTime = useRef(0);
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [symbolInput, setSymbolInput] = useState("BTCUSDT");
   const [style, setStyle] = useState<TradingStyle>("DAY");
-  const [interval, setIntervalValue] = useState("60");
-  const historyKey = useRef("");
-  const [olderLoading, setOlderLoading] = useState(false);
-  const [historyEnd, setHistoryEnd] = useState(false);
-  const [historyError, setHistoryError] = useState("");
-  const [candleCheckedAt, setCandleCheckedAt] = useState(0);
+  const [interval, setIntervalValue] = useState("15");
   const [candles, setCandles] = useState<Candle[]>([]);
   const [contextCandles, setContextCandles] = useState<Candle[]>([]);
   const [macroCandles, setMacroCandles] = useState<Candle[]>([]);
-  const [weeklyCandles, setWeeklyCandles] = useState<Candle[]>([]);
   const [btcCandles, setBtcCandles] = useState<Candle[]>([]);
   const [ticker, setTicker] = useState<MarketTicker | null>(null);
   const [instrument, setInstrument] = useState<MarketInstrument | null>(null);
@@ -359,7 +330,7 @@ export default function Home() {
   const [scannerNow, setScannerNow] = useState(() => Date.now());
   const [autoScan, setAutoScan] = useState(true);
   const [autoScanMinutes, setAutoScanMinutes] =
-    useState<AutoScanMinutes>(180);
+    useState<AutoScanMinutes>(15);
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("ALL");
   const [directionFilter, setDirectionFilter] =
     useState<DirectionFilter>("BOTH");
@@ -367,7 +338,6 @@ export default function Home() {
   const [inputError, setInputError] = useState<string | null>(null);
   const [accountEquity, setAccountEquity] = useState("10000");
   const [flexibility, setFlexibility] = useState<FlexibilityMode>("STRICT");
-  const [targetStyle, setTargetStyle] = useState<TargetStyle>(DEFAULT_TARGET_STYLE);
   const [takerFeePct, setTakerFeePct] = useState("0.055");
   const [slippagePct, setSlippagePct] = useState("0.02");
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -391,71 +361,6 @@ export default function Home() {
   const [entryMode, setEntryMode] = useState<"PREFERRED" | "MARKET">(
     "PREFERRED",
   );
-  const [cloudScanRequest,setCloudScanRequest] = useState(0);
-  const [btcDaily, setBtcDaily] = useState<Candle[]>([]);
-  // Pairs the owner chose to watch for live trigger / entry-range hits.
-  const [monitored, setMonitored] = useState<string[]>([]);
-  /** The trigger monitor is created further down; the server-sync effect reads it through this ref. */
-  const monitorRef = useRef<{ armed: ArmedPlan[]; setArmedPlans: (plans: ArmedPlan[]) => void }>({ armed: [], setArmedPlans: () => {} });
-  const [monitoredReady, setMonitoredReady] = useState(false);
-  // Deep link from Telegram: /?pair=XRPUSDT selects the pair and expands its row in the side panel.
-  const [focusPair, setFocusPair] = useState("");
-  // Which system is showing. The scanner stays mounted (hidden) while the whale view is up, so switching back is instant.
-  const [view, setView] = useState<SystemView>("scanner");
-  useEffect(() => {
-    const sync = () => setView(readView());
-    sync();
-    window.addEventListener("popstate", sync); window.addEventListener(VIEW_EVENT, sync);
-    return () => { window.removeEventListener("popstate", sync); window.removeEventListener(VIEW_EVENT, sync); };
-  }, []);
-  useEffect(() => {
-    const pair = (new URLSearchParams(window.location.search).get("pair") ?? "").toUpperCase();
-    if (!/^[A-Z0-9]{2,24}USDT$/.test(pair)) return;
-    setFocusPair(pair); setSymbol(pair); setSymbolInput(pair);
-    window.setTimeout(() => (document.getElementById("rail-" + pair) ?? document.getElementById("chart-section"))?.scrollIntoView({behavior: "smooth", block: "start"}), 800);
-  }, []);
-  useEffect(() => {
-    try { setMonitored(parseMonitoredSymbols(JSON.parse(window.localStorage.getItem("boma-scans:monitored") ?? "[]"))); } catch { /* start empty */ }
-    setMonitoredReady(true);
-  }, []);
-  useEffect(() => {
-    if (!monitoredReady) return;
-    try { window.localStorage.setItem("boma-scans:monitored", JSON.stringify(monitored)); } catch { /* device storage unavailable */ }
-  }, [monitored, monitoredReady]);
-  useEffect(() => {
-    if (!monitoredReady) return;
-    let stopped = false;
-    const pull = async () => {
-      try {
-        const data = await (await fetch("/api/telegram", {cache: "no-store"})).json() as {server?: {autoMonitored?: string[]; armed?: unknown; skipped?: string[]}};
-        const auto = parseMonitoredSymbols(data.server?.autoMonitored);
-        if (stopped) return;
-        if (auto.length) setMonitored(current => { const merged = parseMonitoredSymbols([...auto, ...current.filter(symbol => !auto.includes(symbol))]); return merged.length === current.length && merged.every(s => current.includes(s)) ? current : merged; });
-        // Trades confirmed or skipped from Telegram become the app's in-trade list too.
-        const serverArmed = parseArmedPlans(data.server?.armed);
-        const skipped = new Set(data.server?.skipped ?? []);
-        const current = monitorRef.current.armed;
-        const merged = [...current.filter(plan => !skipped.has(plan.planKey) && !serverArmed.some(plan2 => plan2.symbol === plan.symbol)), ...serverArmed];
-        if (merged.length !== current.length || merged.some((plan, index) => JSON.stringify(plan) !== JSON.stringify(current[index]))) monitorRef.current.setArmedPlans(merged);
-      } catch { /* not signed in or offline */ }
-    };
-    void pull();
-    const timer = window.setInterval(() => void pull(), 60_000);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [monitoredReady]);
-  const toggleMonitor = useCallback((pair: string) => {
-    setMonitored(current => {
-      const on = !current.includes(pair);
-      // Tell the server too, so a removed pair is not re-added by the scan or the sync.
-      void fetch("/api/telegram", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "monitor-set", symbol: pair, on }) }).catch(() => undefined);
-      return on ? parseMonitoredSymbols([...current, pair]) : current.filter(item => item !== pair);
-    });
-  }, []);
-  const clearMonitored = useCallback(() => {
-    setMonitored([]);
-    void fetch("/api/telegram", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "clear-monitored" }) }).catch(() => undefined);
-  }, []);
-  const handledCloudScan = useRef(0);
   const scanController = useRef<AbortController | null>(null);
   const scanRunId = useRef(0);
   const scannerRowsRef = useRef<ScannerRow[]>([]);
@@ -463,19 +368,17 @@ export default function Home() {
   const autoScanIntervalLabel =
     AUTO_SCAN_INTERVALS.find((option) => option.minutes === autoScanMinutes)
       ?.label ?? "15 min";
-  const scanLiquidityFloor = SCAN_TURNOVER_FLOOR;
+  const scanLiquidityFloor = STYLE_LIQUIDITY_FLOOR[style];
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      const stored = Number(
+        window.localStorage.getItem(AUTO_SCAN_INTERVAL_STORAGE_KEY),
+      );
+      if (isAutoScanInterval(stored)) setAutoScanMinutes(stored);
       try {
-        const stored = Number(window.localStorage.getItem(AUTO_SCAN_INTERVAL_STORAGE_KEY));
-        if (isAutoScanInterval(stored)) setAutoScanMinutes(stored);
         const saved = JSON.parse(window.localStorage.getItem("boma-scans:preferences:v1.4") || "{}");
-        if (typeof saved.symbol === "string" && /^[A-Z0-9]{2,24}USDT$/.test(saved.symbol)) {setSymbol(saved.symbol);setSymbolInput(saved.symbol);}
-        if (TIMEFRAMES.some(frame=>frame.value===saved.interval)) setIntervalValue(saved.interval);
-        if (["SCALP","DAY","SWING","POSITION"].includes(saved.style)) setStyle(saved.style);
         if (["STRICT", "BALANCED", "FLEXIBLE"].includes(saved.flexibility)) setFlexibility(saved.flexibility);
-        if (["TA", "LADDER"].includes(saved.targetStyle)) setTargetStyle(saved.targetStyle);
         if (Number.isFinite(saved.equity) && saved.equity >= 0) setAccountEquity(String(saved.equity));
         if (typeof saved.autoScan === "boolean") setAutoScan(saved.autoScan);
         if (Number.isFinite(saved.fee) && saved.fee >= 0 && saved.fee <= 0.3) setTakerFeePct(String(saved.fee));
@@ -489,9 +392,9 @@ export default function Home() {
   useEffect(() => {
     if (!preferencesReady) return;
     try {
-      window.localStorage.setItem("boma-scans:preferences:v1.4", JSON.stringify({symbol, interval, style, flexibility, targetStyle, equity: Number(accountEquity), autoScan, fee: Number(takerFeePct), slippage: Number(slippagePct)}));
+      window.localStorage.setItem("boma-scans:preferences:v1.4", JSON.stringify({flexibility, equity: Number(accountEquity), autoScan, fee: Number(takerFeePct), slippage: Number(slippagePct)}));
     } catch { /* Trading gates do not depend on storage availability. */ }
-  }, [preferencesReady, symbol, interval, style, flexibility, targetStyle, accountEquity, autoScan, takerFeePct, slippagePct]);
+  }, [preferencesReady, flexibility, accountEquity, autoScan, takerFeePct, slippagePct]);
 
   useEffect(() => {
     const detectInstalled = () => {
@@ -513,12 +416,9 @@ export default function Home() {
     window.addEventListener("beforeinstallprompt", handleInstallPrompt);
     window.addEventListener("appinstalled", handleInstalled);
     if ("serviceWorker" in navigator) {
-      void navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(registration => { void registration.update(); }).catch(() => {
+      void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
         // The live website remains fully usable if installation is unsupported.
       });
-      // A new worker taking control means a new deploy: reload once so the page matches it.
-      let reloaded = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => { if (!reloaded) { reloaded = true; window.location.reload(); } });
     }
     return () => {
       window.clearTimeout(timer);
@@ -548,16 +448,14 @@ export default function Home() {
     setScanError(null);
 
     try {
-      const executionInterval = interval;
-      const [allTickers, instruments, btcHistory, btcDailyCandles] = await Promise.all([
+      const executionInterval = STYLE_CONFIG[style].interval;
+      const [allTickers, instruments, btcHistory] = await Promise.all([
         fetchTickers(controller.signal),
         fetchInstruments(controller.signal).catch(() => []),
         fetchKlines("BTCUSDT", executionInterval, 480, controller.signal).catch(
           () => [],
         ),
-        fetchKlines("BTCUSDT", "D", 360, controller.signal).catch(() => [] as Candle[]),
       ]);
-      if (btcDailyCandles.length) setBtcDaily(btcDailyCandles);
       const instrumentsBySymbol = new Map(
         instruments.map((item) => [item.symbol, item]),
       );
@@ -582,54 +480,37 @@ export default function Home() {
       let completed = 0;
       setScanProgress(14);
       const rows = await mapWithConcurrency(candidates, 4, async (item) => {
-        if (controller.signal.aborted) return null;
         try {
-          const [fast, contextFrame, macroFrame, weeklyFrame] = await Promise.all([
+          const [fast, contextFrame, macroFrame] = await Promise.all([
             fetchKlines(item.symbol, executionInterval, 480, controller.signal),
             fetchKlines(item.symbol, contextFrameInterval, 400, controller.signal),
             fetchKlines(item.symbol, macroFrameInterval, 360, controller.signal),
-            fetchKlines(item.symbol, "W", 200, controller.signal).catch(() => [] as Candle[]),
           ]);
           if (fast.length < 31 || contextFrame.length < 31 || macroFrame.length < 31) throw new Error("Insufficient real history on one or more analysis frames");
-          // Universe quotes can be several minutes old by the end of a scan.
-          // Refresh this pair after downloading its candles, before approving it.
-          // If the bulk instrument download failed, fetch this pair's contract
-          // limits directly; without them sizing is zero and no signal can qualify.
-          const [freshTicker, pairInstrument] = await Promise.all([
-            fetchTicker(item.symbol, controller.signal),
-            instrumentsBySymbol.has(item.symbol)
-              ? Promise.resolve(instrumentsBySymbol.get(item.symbol))
-              : fetchInstrument(item.symbol, controller.signal).catch(() => undefined),
-          ]);
           const analysis = analyzeMarket(
             fast,
             contextFrame,
             macroFrame,
-            freshTicker,
+            item,
             style,
-            { flexibility, targetStyle, takerFeePct: Number(takerFeePct), slippagePct: Number(slippagePct), weekly: weeklyFrame },
+            { flexibility, takerFeePct: Number(takerFeePct), slippagePct: Number(slippagePct) },
           );
           const btcRelationship = analyzeBtcRelationship(
             item.symbol,
             fast,
             item.symbol === "BTCUSDT" ? fast : btcHistory,
             analysis,
-            btcDailyCandles,
           );
           const row = scannerRowFromAnalysis(
-            freshTicker,
+            item,
             analysis,
             false,
-            pairInstrument,
+            instrumentsBySymbol.get(item.symbol),
             style,
             btcRelationship,
           );
           if (!controller.signal.aborted && requestId === scanRunId.current) {
             partialRows.push(row);
-            // Each pair is analysed on fresh data, so it can alert as soon as it
-            // qualifies instead of waiting minutes for the full universe.
-            setScannerMode("LIVE");
-            setLastScan(Date.now());
             setScannerRows([...partialRows].sort((a,b) => b.ratingScore - a.ratingScore));
           }
           return row;
@@ -682,32 +563,23 @@ export default function Home() {
         setScannerRunning(false);
       }
     }
-  }, [scanLiquidityFloor, style, interval, flexibility, targetStyle, takerFeePct, slippagePct]);
+  }, [scanLiquidityFloor, style, flexibility, takerFeePct, slippagePct]);
 
   useEffect(() => {
-    if (!cloudScanRequest || cloudScanRequest<=handledCloudScan.current) return;
-    handledCloudScan.current=cloudScanRequest;void runScan();
-  },[cloudScanRequest,runScan]);
-
-  useEffect(() => {
-    if (!preferencesReady) return;
     const timer = window.setTimeout(() => void runScan(), 0);
     return () => window.clearTimeout(timer);
-  }, [runScan, preferencesReady]);
+  }, [runScan]);
 
   useEffect(() => {
-    if (!autoScan || !preferencesReady) return;
-    // Never abort a scan that is still running; a long scan would otherwise be
-    // restarted forever and never produce signals.
-    const timer = window.setInterval(() => { if (!scanController.current) void runScan(); }, autoScanIntervalMs);
+    if (!autoScan) return;
+    const timer = window.setInterval(() => void runScan(), autoScanIntervalMs);
     return () => window.clearInterval(timer);
-  }, [autoScan, autoScanIntervalMs, runScan, preferencesReady]);
+  }, [autoScan, autoScanIntervalMs, runScan]);
 
   useEffect(() => {
     const clock = window.setInterval(() => setScannerNow(Date.now()), 1_000);
     const refreshVisibleScan = () => {
-      if (autoScan && document.visibilityState === "visible" && !scanController.current &&
-          (!lastScan || Date.now() - lastScan >= autoScanIntervalMs)) void runScan();
+      if (autoScan && document.visibilityState === "visible") void runScan();
     };
     window.addEventListener("focus", refreshVisibleScan);
     document.addEventListener("visibilitychange", refreshVisibleScan);
@@ -716,7 +588,7 @@ export default function Home() {
       window.removeEventListener("focus", refreshVisibleScan);
       document.removeEventListener("visibilitychange", refreshVisibleScan);
     };
-  }, [autoScan, runScan, lastScan, autoScanIntervalMs]);
+  }, [autoScan, runScan]);
 
   useEffect(() => {
     const context = (
@@ -778,8 +650,6 @@ export default function Home() {
               resolvedTimeframe !== interval
             ) {
               setLoading(true);
-      quoteTime.current = 0;
-      setLoadedMarket("");
               setLastUpdate(null);
               setFeedStatus("CONNECTING");
             }
@@ -909,8 +779,6 @@ export default function Home() {
     const [contextInterval, macroInterval] = contextIntervals(interval);
     const timer = window.setTimeout(() => {
       setLoading(true);
-      setLoadedMarket("");
-      setCandleCheckedAt(0);
       setLoadError(null);
       setFeedStatus("CONNECTING");
       setLastUpdate(null);
@@ -918,9 +786,9 @@ export default function Home() {
       setBtcCandles([]);
 
       Promise.all([
-        fetchKlines(symbol, interval, 1000, controller.signal),
-        fetchKlines(symbol, contextInterval, 1000, controller.signal),
-        fetchKlines(symbol, macroInterval, 1000, controller.signal),
+        fetchKlines(symbol, interval, 720, controller.signal),
+        fetchKlines(symbol, contextInterval, 600, controller.signal),
+        fetchKlines(symbol, macroInterval, 500, controller.signal),
         fetchTicker(symbol, controller.signal),
         fetchInstrument(symbol, controller.signal).catch(() => null),
         symbol === "BTCUSDT"
@@ -928,27 +796,19 @@ export default function Home() {
           : fetchKlines("BTCUSDT", interval, 720, controller.signal).catch(
               () => [],
             ),
-        fetchKlines(symbol, "W", 200, controller.signal).catch(() => [] as Candle[]),
       ])
         .then(
-          ([primary, context, macro, nextTicker, nextInstrument, nextBtc, weekly]) => {
+          ([primary, context, macro, nextTicker, nextInstrument, nextBtc]) => {
           if (controller.signal.aborted) return;
           if (primary.length < 31 || context.length < 31 || macro.length < 31) throw new Error("Insufficient real history; demo is shown with trading disabled.");
-          const sameHistory = historyKey.current === symbol + ":" + interval;
-          setCandles(previous => sameHistory ? mergeHistory(previous, primary) : primary);
-          if (!sameHistory) {setHistoryEnd(false); setHistoryError("");}
-          historyKey.current = symbol + ":" + interval;
-          setCandleCheckedAt(Date.now());
+          setCandles(primary);
           setContextCandles(context);
           setMacroCandles(macro);
-          setWeeklyCandles(weekly);
           setBtcCandles(symbol === "BTCUSDT" ? primary : nextBtc);
           setTicker(nextTicker);
           setInstrument(nextInstrument);
           setDataMode("LIVE");
-          quoteTime.current = nextTicker.updatedAt ?? 0;
-          setLastUpdate(quoteTime.current);
-          setLoadedMarket(symbol + ":" + interval);
+          setLastUpdate(Date.now());
           },
         )
         .catch((error) => {
@@ -996,10 +856,10 @@ export default function Home() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [interval, symbol, historyReload]);
+  }, [interval, symbol]);
 
   useEffect(() => {
-    if (dataMode !== "LIVE" || loading || loadedMarket !== symbol + ":" + interval) return;
+    if (dataMode !== "LIVE") return;
     const [contextInterval, macroInterval] = contextIntervals(interval);
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
@@ -1045,24 +905,20 @@ export default function Home() {
             ts?: number;
             data?: Record<string, unknown> | Record<string, unknown>[];
           };
-          if (stopped) return;
-          if (message.topic === "tickers." + symbol && message.data) {
-            const raw = Array.isArray(message.data) ? message.data[0] : message.data;
-            if (!raw || (raw.symbol && raw.symbol !== symbol) || !message.ts ||
-                message.ts < quoteTime.current || !quoteIsFresh(message.ts)) return;
-            const price = asNumber(raw.lastPrice);
-            if (raw.lastPrice !== undefined && !acceptQuote(quoteTime.current, message.ts, price)) return;
-            quoteTime.current = message.ts;
+          if (message.ts && message.topic === "tickers." + symbol && message.data &&
+              (Array.isArray(message.data) ? message.data[0] : message.data)?.lastPrice) {
             setLatency(Math.max(0, Date.now() - message.ts));
             setLastUpdate(message.ts);
-            setFeedStatus("LIVE");
+          }
+          if (message.topic === "tickers." + symbol && message.data) {
+            const raw = Array.isArray(message.data) ? message.data[0] : message.data;
+            if (!raw) return;
+            const price = asNumber(raw.lastPrice);
             setTicker((previous) => mergeTickerDelta(previous, raw, symbol));
             if (price > 0 && dataMode === "LIVE") {
               setCandles((previous) => {
                 if (!previous.length) return previous;
                 const current = previous[previous.length - 1];
-                const duration = INTERVAL_MS[interval];
-                if (duration && Date.now() >= current.time + duration) return previous;
                 const updated = {
                   ...current,
                   close: price,
@@ -1088,7 +944,7 @@ export default function Home() {
               const current = previous[previous.length - 1];
               if (!current) return [next];
               if (current.time === next.time) return previous.slice(0, -1).concat(next);
-              if (next.time > current.time) return previous.concat(next);
+              if (next.time > current.time) return previous.concat(next).slice(-maximum);
               return previous;
             };
             if (message.topic === "kline." + interval + "." + symbol) {
@@ -1129,69 +985,31 @@ export default function Home() {
       if (heartbeat) window.clearInterval(heartbeat);
       socket?.close();
     };
-  }, [dataMode, interval, symbol, loading, loadedMarket]);
+  }, [dataMode, interval, symbol]);
 
-  // REST remains available even after a socket or polling failure; never stop retries.
   useEffect(() => {
-    if (dataMode !== "LIVE" || loading || loadedMarket !== symbol + ":" + interval) return;
-    const controller = new AbortController();
-    let busy = false;
+    if (feedStatus !== "POLLING") return;
+    let cancelled = false;
     async function poll() {
-      if (busy) return;
-      busy = true;
       try {
-        const [contextFrame, macroFrame] = contextIntervals(interval);
-        const [next, recentBars, recentContext, recentMacro] = await Promise.all([
-          fetchTicker(symbol, controller.signal), fetchKlines(symbol, interval, 3, controller.signal),
-          fetchKlines(symbol, contextFrame, 3, controller.signal), fetchKlines(symbol, macroFrame, 3, controller.signal),
-        ]);
-        if (!controller.signal.aborted) {
-          setCandles(previous => mergeHistory(previous, recentBars));
-          setContextCandles(previous => mergeHistory(previous, recentContext));
-          setMacroCandles(previous => mergeHistory(previous, recentMacro));
-          setCandleCheckedAt(Date.now());
-        }
-        if (!controller.signal.aborted && acceptQuote(quoteTime.current, next.updatedAt ?? 0, next.lastPrice)) {
-          quoteTime.current = next.updatedAt!;
+        const next = await fetchTicker(symbol);
+        if (!cancelled) {
           setTicker(next);
-          setLastUpdate(next.updatedAt!);
-          setFeedStatus(status => status === "LIVE" ? status : "POLLING");
+          setLastUpdate(Date.now());
         }
       } catch {
-        if (!controller.signal.aborted && !quoteIsFresh(quoteTime.current)) setFeedStatus("OFFLINE");
-      } finally { busy = false; }
+        if (!cancelled) setFeedStatus("OFFLINE");
+      }
     }
-    const onVisible = () => {if (document.visibilityState === "visible") {void poll(); setHistoryReload(value => value + 1);}};
-    document.addEventListener("visibilitychange", onVisible);
-    const timer = window.setInterval(() => void poll(), 5_000);
-    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [dataMode, symbol, interval, loading, loadedMarket]);
+    void poll();
+    const timer = window.setInterval(() => void poll(), 4_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [feedStatus, symbol]);
 
-  // Recover failed history loads and refill candles missed during a disconnection.
-  useEffect(() => {
-    if (loading) return;
-    const latest = candles.at(-1);
-    const missingCandle = !latest || Date.now() > latest.time + (INTERVAL_MS[interval] ?? 900_000) + 10_000;
-    if (dataMode === "LIVE" && !missingCandle) return;
-    const timer = window.setTimeout(() => setHistoryReload(value => value + 1), 15_000);
-    return () => window.clearTimeout(timer);
-  }, [loading, dataMode, candles, interval, Math.floor(scannerNow / 30_000)]);
-
-  const candlesCurrent = dataMode === "LIVE" && candleFeedFresh(candles, INTERVAL_MS[interval] ?? 3_600_000, scannerNow) && scannerNow - candleCheckedAt < 20_000;
-  async function loadOlderCandles() {
-    if (olderLoading || !candles.length || dataMode !== "LIVE") return;
-    const key = symbol + ":" + interval;
-    setOlderLoading(true); setHistoryError("");
-    try {
-      const older = await fetchKlines(symbol, interval, 1000, undefined, candles[0].time - 1);
-      if (historyKey.current !== key) return;
-      setCandles(previous => mergeHistory(older, previous));
-      if (older.length < 1000) setHistoryEnd(true);
-    } catch (error) {if (historyKey.current === key) setHistoryError(error instanceof Error ? error.message : "Older candles unavailable; retry.");}
-    finally {setOlderLoading(false);}
-  }
-
-  const rawAnalysis = useMemo(
+  const analysis = useMemo(
     () =>
       analyzeMarket(
         candles,
@@ -1199,51 +1017,10 @@ export default function Home() {
         macroCandles,
         dataMode === "LIVE" ? ticker : null,
         style,
-        {flexibility, targetStyle, takerFeePct: Number(takerFeePct), slippagePct: Number(slippagePct), weekly: weeklyCandles},
+        {flexibility, takerFeePct: Number(takerFeePct), slippagePct: Number(slippagePct)},
       ),
-    [candles, contextCandles, dataMode, macroCandles, weeklyCandles, ticker, style, flexibility, targetStyle, takerFeePct, slippagePct],
+    [candles, contextCandles, dataMode, macroCandles, ticker, style, flexibility, takerFeePct, slippagePct],
   );
-  // Cross-device state lives in the workspace record; these refs let the cloud apply reach hooks declared later.
-  const cloudApplyRef = useRef<{armed?: (plans: ReturnType<typeof parseArmedPlans>) => void; notifications?: (items: unknown) => void}>({});
-  const applyCloudWorkspace = useCallback((items: {key:string;value:unknown}[]) => {
-    const value = items.find(item=>item.key==="workspace")?.value as Record<string,unknown> | undefined;
-    if (!value || typeof value.symbol !== "string" || !/^[A-Z0-9]{2,24}USDT$/.test(value.symbol) || !TIMEFRAMES.some(frame=>frame.value===value.interval)) return;
-    setSymbol(value.symbol); setSymbolInput(value.symbol); setIntervalValue(String(value.interval));
-    if(typeof value.scanRequestedAt === "number" && Date.now()-value.scanRequestedAt<60000) setCloudScanRequest(value.scanRequestedAt);
-    if(["ALL","LOW","MEDIUM","HIGH"].includes(String(value.riskFilter))) setRiskFilter(value.riskFilter as RiskFilter);
-    if(Array.isArray(value.monitored)) setMonitored(parseMonitoredSymbols(value.monitored));
-    if(["TA","LADDER"].includes(String(value.targetStyle))) setTargetStyle(value.targetStyle as TargetStyle);
-    if(Array.isArray(value.armed)) cloudApplyRef.current.armed?.(parseArmedPlans(value.armed));
-    if(Array.isArray(value.notifications)) cloudApplyRef.current.notifications?.(value.notifications);
-    if(["BOTH","LONG","SHORT"].includes(String(value.directionFilter))) setDirectionFilter(value.directionFilter as DirectionFilter);
-    if (["SCALP","DAY","SWING","POSITION"].includes(String(value.style))) setStyle(value.style as TradingStyle);
-    if (["STRICT","BALANCED","FLEXIBLE"].includes(String(value.flexibility))) setFlexibility(value.flexibility as FlexibilityMode);
-    if (typeof value.equity === "number" && Number.isFinite(value.equity) && value.equity>=0) setAccountEquity(String(value.equity));
-    if (typeof value.autoScan === "boolean") setAutoScan(value.autoScan);
-    if (isAutoScanInterval(Number(value.autoScanMinutes))) setAutoScanMinutes(Number(value.autoScanMinutes) as AutoScanMinutes);
-    if (typeof value.fee === "number" && value.fee>=0 && value.fee<=0.3) setTakerFeePct(String(value.fee));
-    if (typeof value.slippage === "number" && value.slippage>=0 && value.slippage<=1) setSlippagePct(String(value.slippage));
-  }, []);
-  const planKey = [symbol, interval, style, flexibility].join(":");
-  const [lockedPlan, setLockedPlan] = useState<LockedPlan | null>(null);
-  const activeLock = lockedPlan?.key === planKey ? lockedPlan : null;
-  const lockFailure = activeLock ? lockedPlanFailure(activeLock, ticker?.lastPrice ?? 0, candles, scannerNow) : undefined;
-  useEffect(() => {
-    if (activeLock) {
-      if (lockFailure && !activeLock.invalidReason) setLockedPlan({...activeLock, invalidReason: lockFailure});
-      return;
-    }
-    if (!loading && loadedMarket === symbol + ":" + interval && dataMode === "LIVE" &&
-        quoteIsFresh(lastUpdate) && rawAnalysis.entryReady && rawAnalysis.executionPlan.status === "READY") {
-      setLockedPlan({key: planKey, capturedAt: Date.now(), capturedCandleTime: candles.at(-1)?.time, analysis: structuredClone(rawAnalysis)});
-    }
-  }, [activeLock, lockFailure, loading, loadedMarket, symbol, interval, dataMode, lastUpdate, rawAnalysis, planKey, candles]);
-  const lockedQualityFailure = activeLock && (rawAnalysis.bias !== activeLock.analysis.bias ||
-    rawAnalysis.entryChecks.some(check => check.required && check.id !== "trigger" && check.status === "FAIL"))
-    ? "Live technical checks no longer support this frozen plan. Do not enter; review a new plan." : undefined;
-  const analysis = activeLock
-    ? cancelLockedAnalysis(activeLock.analysis, lockFailure || lockedQualityFailure)
-    : rawAnalysis;
   const btcRelationship = useMemo(
     () =>
       analyzeBtcRelationship(
@@ -1251,9 +1028,8 @@ export default function Home() {
         candles,
         symbol === "BTCUSDT" ? candles : btcCandles,
         analysis,
-        btcDaily,
       ),
-    [analysis, btcCandles, candles, symbol, btcDaily],
+    [analysis, btcCandles, candles, symbol],
   );
   const currentPrice =
     (dataMode === "LIVE" ? ticker?.lastPrice : 0) ||
@@ -1267,12 +1043,12 @@ export default function Home() {
   const intervalLabel =
     TIMEFRAMES.find((item) => item.value === interval)?.label ?? interval;
   const equity = Math.max(0, Number(accountEquity) || 0);
-  const liveDataReady = candlesCurrent && dataMode === "LIVE" && !loading && loadedMarket === symbol + ":" + interval &&
-    (feedStatus === "LIVE" || feedStatus === "POLLING") && quoteIsFresh(lastUpdate, scannerNow);
+  const liveDataReady = dataMode === "LIVE" && !loading && feedStatus === "LIVE" &&
+    Boolean(lastUpdate && scannerNow - lastUpdate <= 15_000);
   const setupReady =
     liveDataReady && Boolean(instrument?.maxLeverage && instrument.quantityStep) && btcRelationship.divergenceVerdict !== "REJECT" &&
     analysis.decision === "SETUP" &&
-    analysis.entryReady && !entryExecutionBlocker(analysis.executionPlan, currentPrice, scannerNow);
+    analysis.entryReady;
   const adaptiveLeveragePlan = buildAdaptiveLeveragePlan({
     accountEquity: equity,
     targetRiskPct: btcRelationship.divergenceVerdict === "CAUTION" ? Math.min(analysis.riskMultiplier, 0.5) : analysis.riskMultiplier,
@@ -1307,7 +1083,7 @@ export default function Home() {
         "×"
     : "—";
   const currentEntryStatus =
-    !liveDataReady || !instrument?.maxLeverage || !instrument.quantityStep || entryExecutionBlocker(analysis.executionPlan, currentPrice, scannerNow, true)
+    !liveDataReady || !instrument?.maxLeverage || !instrument.quantityStep
       ? ("AVOID" as const)
       : btcRelationship.divergenceVerdict === "REJECT"
         ? ("AVOID" as const)
@@ -1320,8 +1096,6 @@ export default function Home() {
       ? "A verified live quote is required before a current-price entry can be considered."
       : !instrument?.maxLeverage || !instrument.quantityStep
         ? "Verified exchange quantity and leverage limits are required."
-      : entryExecutionBlocker(analysis.executionPlan, currentPrice, scannerNow, true)
-        ? entryExecutionBlocker(analysis.executionPlan, currentPrice, scannerNow, true)!
       : btcRelationship.divergenceVerdict === "REJECT"
         ? "The pair's rolling BTC relationship rejects this divergence at the current price."
         : btcRelationship.divergenceVerdict === "CAUTION" &&
@@ -1330,7 +1104,7 @@ export default function Home() {
           : analysis.immediateEntry.status === "ALLOW"
             ? "Price, structure, execution cost and nearby objectives support a reduced-risk entry now."
             : analysis.immediateEntry.status === "CAUTION"
-              ? "Entry timing is confirmed; mixed supporting evidence requires reduced size."
+              ? "Entry is possible only at smaller size because confirmation or location is incomplete."
               : analysis.immediateEntry.warnings[2];
   const immediateLeverageCap = Math.max(
     1,
@@ -1378,68 +1152,14 @@ export default function Home() {
     : SCANNER_MANUAL_STALE_AFTER_MS;
   const scannerLive = Boolean(
     scannerMode === "LIVE" &&
+      !scannerRunning &&
       !scanError &&
       lastScan &&
       scannerNow - lastScan <= scannerStaleAfterMs,
   );
   const mediumRiskPicks = getMediumRiskShortlist(scannerRows, equity, scannerLive);
-  const monitor = useTriggerMonitor({rows: scannerRows, monitored, onAlert: entries => {
-    signalAlerts.playTrigger();
-    notify("🔔 " + entries.map(entry => entry.symbol + " " + entry.state.toLowerCase()).join(" · "), {description: "Price reached a monitored level. Confirm the candle close and the live checks before entering. Telegram carries only entries you took.", duration: 12000});
-      }, onFollowUp: entries => {
-    notify("⛔ " + entries.map(entry => entry.symbol + " plan invalidated").join(" · "), {description: "Price reached the stop side before entry. Cancel any resting order.", duration: 12000});
-      }, onUpdate: updates => {
-    for (const update of updates) notify((update.kind === "CONFIRMED" ? "✅ " : update.kind === "PLAN UPDATED" ? "🔄 " : "⌛ ") + update.entry.symbol + " · " + update.kind.toLowerCase(), {duration: 10000});
-  }, onExit: events => {
-    signalAlerts.playTrigger();
-    for (const event of events) notify(event.kind === "STOP" ? "❌ " + event.symbol + " stop hit · close the remainder" : event.kind === "CLOSE" ? "🚪 " + event.symbol + " leave the trade · " + event.reason : "🎯 " + event.symbol + " target " + event.level + " hit · close " + event.exitPct + "%", {duration: 15000});
-  }});
   const signalAlerts = useSignalAlerts({rows: scannerRows, equity, live: scannerLive,
-    scanAt: lastScan, scope: style + ":" + flexibility, now: scannerNow, partial: scannerRunning, onOpen: openNotifications});
-  cloudApplyRef.current.armed = monitor.setArmedPlans;
-  monitorRef.current = { armed: monitor.armed, setArmedPlans: monitor.setArmedPlans };
-  cloudApplyRef.current.notifications = signalAlerts.mergeNotifications;
-  const workspaceSync = useAccountSync("workspace", [{key:"workspace",value:{symbol,interval,style,flexibility,equity:Number(accountEquity),autoScan,autoScanMinutes,riskFilter,directionFilter,scanRequestedAt:cloudScanRequest,monitored,targetStyle,armed:monitor.armed,notifications:signalAlerts.notifications.slice(0,25),fee:Number(takerFeePct),slippage:Number(slippagePct)}}], applyCloudWorkspace, preferencesReady);
-  // Right-hand rail: signals, monitored pairs and the closest-to-ready setups, each with its compact signal.
-  const railItems: RailItem[] = (() => {
-    const monitoredSet = new Set(monitored);
-    const hitSet = new Set(monitor.hits.map(entry => entry.symbol));
-    const stateBy = new Map<string, string>(monitor.entries.map(entry => [entry.symbol, entry.state]));
-    for (const plan of monitor.armed) stateBy.set(plan.symbol, "IN TRADE · next TP" + (plan.hit + 1));
-    const fromRow = (row: ScannerRow) => compactSignalLines({call: entryCall(row, monitor.entries.find(entry => entry.symbol === row.symbol)?.price ?? row.price).line, symbol: row.symbol, side: row.bias, entryLow: row.executionPlan.entryLow, entryHigh: row.executionPlan.entryHigh, entry: row.entry, trigger: row.executionPlan.trigger, timeframe: row.executionPlan.timeframe, stop: row.stop, targets: row.takeProfits, expiresAt: row.executionPlan.expiresAt, zoneLow: row.executionPlan.zoneLow, zoneHigh: row.executionPlan.zoneHigh, keyLevels: row.keyLevels?.summary});
-    const items: RailItem[] = [];
-    const seen = new Set<string>();
-    for (const pick of signalAlerts.picks) {
-      const snapshot = snapshotSignal(pick);
-      items.push({symbol: pick.row.symbol, side: pick.row.bias, kind: "SIGNAL", status: stateBy.get(pick.row.symbol) ?? "READY", lines: compactSignalLines({call: entryCall(pick.row, monitor.entries.find(entry => entry.symbol === pick.row.symbol)?.price ?? pick.row.price).line, symbol: snapshot.symbol, side: snapshot.side, entryLow: snapshot.executionPlan?.entryLow ?? snapshot.entry, entryHigh: snapshot.executionPlan?.entryHigh ?? snapshot.entry, entry: snapshot.entry, trigger: snapshot.executionPlan?.trigger, timeframe: snapshot.executionPlan?.timeframe, leverage: snapshot.leverage, stop: snapshot.stop, targets: snapshot.targets, expiresAt: snapshot.expiresAt, zoneLow: snapshot.executionPlan?.zoneLow, zoneHigh: snapshot.executionPlan?.zoneHigh}), monitored: monitoredSet.has(pick.row.symbol), hit: hitSet.has(pick.row.symbol)});
-      seen.add(pick.row.symbol);
-    }
-    for (const entry of monitor.entries) {
-      if (seen.has(entry.symbol)) continue;
-      const row = scannerRows.find(item => item.symbol === entry.symbol);
-      items.push({symbol: entry.symbol, side: entry.side, kind: "MONITOR", status: entry.state, lines: row ? fromRow(row) : ["📍 Coin : #" + entry.symbol.replace(/USDT$/, "") + "/USDT", "No scanned plan yet; levels follow after the next scan."], monitored: true, hit: hitSet.has(entry.symbol)});
-      seen.add(entry.symbol);
-    }
-    const watch = scannerRows.filter(row => !seen.has(row.symbol) && row.decision !== "NO TRADE" && !["INVALIDATED", "EXPIRED"].includes(row.executionPlan.status)).sort((a, b) => b.ratingScore - a.ratingScore || b.entryQuality - a.entryQuality).slice(0, 6);
-    for (const row of watch) items.push({symbol: row.symbol, side: row.bias, kind: "WATCH", status: row.executionPlan.status.replaceAll("_", " "), lines: fromRow(row), monitored: false, hit: false});
-    const inTrade = new Set(monitor.armed.map(plan => plan.symbol));
-    return [...items.filter(item => inTrade.has(item.symbol)), ...items.filter(item => !inTrade.has(item.symbol) && item.hit), ...items.filter(item => !inTrade.has(item.symbol) && !item.hit)];
-  })();
-  const positioningTargets: PositioningTarget[] = (() => {
-    const targets: PositioningTarget[] = [];
-    for (const pick of signalAlerts.picks) if (pick.row.bias) targets.push({ symbol: pick.row.symbol, side: pick.row.bias, price: pick.row.price, stop: pick.row.stop, kind: "SIGNAL" });
-    for (const entry of monitor.entries) { const row = scannerRows.find(item => item.symbol === entry.symbol); const side = entry.side ?? row?.bias; if (side) targets.push({ symbol: entry.symbol, side, price: entry.price ?? row?.price ?? 0, stop: entry.stop ?? row?.stop, kind: "MONITOR" }); }
-    return targets;
-  })();
-  const positioning = usePositioning(positioningTargets.map(target => target.symbol));
-  const [reviews, setReviews] = useState<Record<string, SignalReview>>({});
-  useEffect(() => {
-    let stopped = false;
-    const pull = async () => { try { const d = await (await fetch("/api/ai", { cache: "no-store" })).json() as { reviews?: Record<string, SignalReview> }; if (!stopped && d.reviews) setReviews(d.reviews); } catch { /* signed out or offline */ } };
-    void pull();
-    const timer = window.setInterval(() => void pull(), 120_000);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, []);
+    scanAt: lastScan, scope: style + ":" + flexibility, now: scannerNow, onOpen: openNotifications});
   const analyzedSymbols = new Set(scannerRows.map(row => row.symbol));
   const pendingMarkets = scanUniverse.filter(item => !analyzedSymbols.has(item.symbol));
   const selectedRatedRow = ticker ? scannerRowFromAnalysis(ticker, analysis, dataMode !== "LIVE", instrument ?? undefined, style, btcRelationship) : null;
@@ -1522,10 +1242,8 @@ export default function Home() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function selectScannerRecommendation(row: Pick<ScannerRow, "symbol" | "style"> & {executionPlan?: ScannerRow["executionPlan"]}) {
-    const frame = row.executionPlan?.timeframe;
-    const minutes = frame?.endsWith("h") ? String(Number(frame.slice(0, -1)) * 60) : frame?.endsWith("m") ? frame.slice(0, -1) : "";
-    const nextInterval = TIMEFRAMES.some(item => item.value === minutes) ? minutes : row.style === style ? interval : STYLE_CONFIG[row.style].interval;
+  function selectScannerRecommendation(row: Pick<ScannerRow, "symbol" | "style">) {
+    const nextInterval = STYLE_CONFIG[row.style].interval;
     if (row.symbol !== symbol || style !== row.style || interval !== nextInterval) {
       setLoading(true);
       setLastUpdate(null);
@@ -1616,9 +1334,7 @@ export default function Home() {
           (reason) => "Reasoning: " + reason,
         ),
         "Invalidation: " + analysis.immediateEntry.invalidationText,
-        ...analysis.executionPlan.steps.map((step, index) => (index + 1) + ". " + step),
-        "Cancel: " + analysis.executionPlan.cancelText,
-        "Close targets still require a structural stop and the same no-chase gate.",
+        "Aggressive alternative only — closer targets and stops increase noise, fee and slippage sensitivity.",
       ].join("\n");
       try {
         await navigator.clipboard.writeText(immediatePlan);
@@ -1644,9 +1360,20 @@ export default function Home() {
           " — " +
           check.detail,
       ),
-      "Entry action: " + analysis.executionPlan.headline,
-      ...analysis.executionPlan.steps.map((step, index) => (index + 1) + ". " + step),
-      "Cancel rule: " + analysis.executionPlan.cancelText,
+      ...(style === "SCALP" ||
+      analysis.setupType === "PULLBACK" ||
+      analysis.setupType === "CHoCH REVERSAL"
+        ? [
+            "Entry status: " + analysis.scalpPlan.status,
+            "Entry zone: " +
+              formatPrice(analysis.scalpPlan.entryLow) +
+              " – " +
+              formatPrice(analysis.scalpPlan.entryHigh),
+            "Confirmation trigger: " + formatPrice(analysis.scalpPlan.trigger),
+            "Entry rule: " + analysis.scalpPlan.triggerText,
+            "Cancel rule: " + analysis.scalpPlan.cancelText,
+          ]
+        : ["Entry: " + formatPrice(analysis.entry)]),
       "Stop: " + formatPrice(analysis.stop),
       ...analysis.takeProfits.map(
         (target) =>
@@ -1668,8 +1395,8 @@ export default function Home() {
         "/5 structurally supported",
       "Candle pattern: " + analysis.metrics.candlestickPattern,
       "Weighted exit reward: " + analysis.rr.toFixed(2) + "R",
-      "Reward after estimated execution costs: " + analysis.metrics.netRewardR.toFixed(2) + "R; funding excluded",
-      "Break-even win rate: " + analysis.metrics.breakEvenWinRatePct.toFixed(1) + "% with estimated execution costs; funding excluded",
+      "Reward after current spread: " + analysis.metrics.netRewardR.toFixed(2) + "R before fees/funding",
+      "Break-even win rate: " + analysis.metrics.breakEvenWinRatePct.toFixed(1) + "% before fees/funding",
       "Signal basis: last closed candle · " + analysis.metrics.executionCandles + "/" + analysis.metrics.contextCandles + "/" + analysis.metrics.macroCandles + " bars",
       "BTC relationship: " +
         btcRelationship.relationship +
@@ -1712,8 +1439,14 @@ export default function Home() {
   }
 
   const feedLive = liveDataReady;
+  const scalpStatusTone =
+    analysis.scalpPlan.status === "ENTER"
+      ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-300"
+      : analysis.scalpPlan.status === "STAND ASIDE"
+        ? "border-rose-300/20 bg-rose-300/10 text-rose-300"
+        : "border-amber-300/20 bg-amber-300/10 text-amber-300";
   const preferredDecisionLabel =
-    !liveDataReady ? "DATA NOT READY" : !instrument?.maxLeverage || !instrument.quantityStep ? "EXCHANGE LIMITS MISSING" : btcRelationship.divergenceVerdict === "REJECT" ? "BTC REJECT" : setupReady
+    !liveDataReady ? "DATA NOT READY" : !instrument?.maxLeverage || !instrument.quantityStep ? "EXCHANGE LIMITS MISSING" : btcRelationship.divergenceVerdict === "REJECT" ? "BTC REJECT" : analysis.decision === "SETUP" && analysis.entryReady
       ? "TAKE " + analysis.bias
       : analysis.decision === "SETUP"
         ? "WAIT FOR " +
@@ -1752,9 +1485,8 @@ export default function Home() {
       ? currentEntryStatus === "AVOID" ? "GATED" : "≤" + (currentEntryStatus === "ALLOW" ? "0.45" : "0.25") + "%"
       : "≤" + analysis.riskMultiplier.toFixed(2) + "%";
 
-  return (<>
-    {view === "whales" && <WhalesView/>}
-    <main className={"min-h-screen overflow-x-hidden pb-20 text-foreground md:pb-6" + (view === "whales" ? " hidden" : "")} aria-hidden={view === "whales"}>
+  return (
+    <main className="min-h-screen overflow-x-hidden pb-20 text-foreground md:pb-6">
       <Toaster position="top-right" theme="dark" />
       <header className="sticky top-0 z-50 border-b border-white/[0.07] bg-[#05090f]/90 backdrop-blur-2xl">
         <div className="mx-auto flex min-h-[72px] max-w-[1680px] flex-wrap items-center gap-3 px-4 py-3 lg:px-8">
@@ -1768,7 +1500,7 @@ export default function Home() {
                 Boma Scans
               </p>
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
-                Live trade cockpit
+                v1.5 · Main version
               </p>
             </div>
           </div>
@@ -1837,7 +1569,7 @@ export default function Home() {
             >
               <Download className="h-4 w-4 sm:mr-1.5" />
               <span className="hidden sm:inline">
-                {appInstalled ? "Installed" : "Install"}
+                {appInstalled ? "v1.5 installed" : "Install v1.5"}
               </span>
             </Button>
           </div>
@@ -1846,13 +1578,10 @@ export default function Home() {
           <Tabs value={flexibility} onValueChange={value => setFlexibility(value as FlexibilityMode)}>
             <TabsList aria-label="Entry flexibility mode" className="h-10 bg-white/[0.035]">{(["STRICT", "BALANCED", "FLEXIBLE"] as FlexibilityMode[]).map(mode => <TabsTrigger key={mode} value={mode} className="px-3 text-xs data-[state=active]:bg-cyan-200 data-[state=active]:text-slate-950">{mode.charAt(0) + mode.slice(1).toLowerCase()}</TabsTrigger>)}</TabsList>
           </Tabs>
-          <Tabs value={targetStyle} onValueChange={value => setTargetStyle(value as TargetStyle)}>
-            <TabsList aria-label="Take-profit style" className="h-10 bg-white/[0.035]"><TabsTrigger value="TA" className="px-3 text-xs data-[state=active]:bg-cyan-200 data-[state=active]:text-slate-950">TA levels</TabsTrigger><TabsTrigger value="LADDER" className="px-3 text-xs data-[state=active]:bg-cyan-200 data-[state=active]:text-slate-950">R ladder</TabsTrigger></TabsList>
-          </Tabs>
           <Select value={style} onValueChange={value => chooseStyle(value as TradingStyle)}><SelectTrigger aria-label="Trading style" className="h-10 w-32 rounded-xl bg-white/[0.035]"><SelectValue/></SelectTrigger><SelectContent>{(Object.keys(STYLE_CONFIG) as TradingStyle[]).map(item => <SelectItem key={item} value={item}>{STYLE_CONFIG[item].label}</SelectItem>)}</SelectContent></Select>
           <label className="flex items-center gap-2 text-xs text-slate-500">Equity USDT<Input aria-label="Account equity in USDT" type="number" min="0" value={accountEquity} onChange={event => setAccountEquity(event.target.value)} className="h-10 w-28 rounded-xl bg-white/[0.035] font-mono text-sm text-white"/></label>
           <Button type="button" disabled={scannerRunning} onClick={() => void runScan()} className="scan-action ml-auto h-10 rounded-xl"><Radar className={"mr-2 h-4 w-4 " + (scannerRunning ? "animate-spin" : "")}/>{scannerRunning ? Math.round(scanProgress) + "% scanning" : "Scan markets"}</Button>
-          <p className="w-full text-xs text-slate-500">{flexibility === "STRICT" ? "Strict: closed-candle retest confirmation and a valid entry range required." : flexibility === "BALANCED" ? "Balanced: strong closes may qualify inside the entry range. Pumps and dumps still require a later retest." : "Flexible: continuation can qualify close to structure. It cannot bypass a sharp-move retest or the no-chase ceiling."}</p>
+          <p className="w-full text-xs text-slate-500">{flexibility === "STRICT" ? "Strict: planned trigger and retest required where applicable." : flexibility === "BALANCED" ? "Balanced: strong closed-candle confirmation can replace the retest at threshold + 6 and 3+ confluences." : "Flexible: high-confluence continuation entries may skip a deep pullback; every required safety and payoff check still applies."}</p>
         </div>
         {inputError ? (
           <p className="border-t border-rose-400/15 bg-rose-400/5 px-5 py-2 text-xs text-rose-300">
@@ -1869,7 +1598,7 @@ export default function Home() {
           <div className="flex items-start gap-3">
             <Download className="mt-0.5 h-4 w-4 shrink-0 text-cyan-200" />
             <div>
-              <p className="text-sm font-semibold text-white">Install Boma Scans</p>
+              <p className="text-sm font-semibold text-white">Install Boma Scans v1.5</p>
               <p className="mt-1 text-xs leading-5 text-slate-400">
                 Use your browser menu or Share sheet and choose Install app or Add
                 to Home Screen. Live scans still require internet access.
@@ -1887,17 +1616,10 @@ export default function Home() {
         </div>
       ) : null}
 
-      <div className="mx-auto max-w-[1680px] px-4 py-5 lg:px-8 lg:py-7 xl:grid xl:grid-cols-[minmax(0,1fr)_300px] xl:items-start xl:gap-5">
-        <MonitorRail items={railItems} updatedAt={monitor.updatedAt} now={scannerNow} focus={focusPair} onClearMonitored={clearMonitored}
-          onOpen={() => { setSignalTab("signals"); document.getElementById("signals-section")?.scrollIntoView({behavior: "smooth", block: "start"}); }}
-          onToggleMonitor={toggleMonitor} onSelect={pair => { const row = scannerRows.find(item => item.symbol === pair); if (row) selectScannerRecommendation(row); else { setSymbol(pair); setSymbolInput(pair); } document.getElementById("chart-section")?.scrollIntoView({behavior: "smooth", block: "start"}); }}/>
-        <div className="min-w-0 xl:order-first">
-        <TelegramPanel signals={signalAlerts.picks.map(pick=>snapshotSignal(pick))} deliveryStatus={signalAlerts.telegramStatus}/>
-        <Section id="signals-section" storageKey="signals" title="Signals & monitoring" subtitle="Qualified plans, closest-to-ready setups and your monitored pairs" icon={<Radar className="h-5 w-5"/>} badge={signalAlerts.picks.length > 0 ? <span className="rounded-full bg-emerald-300/10 px-2 py-0.5 text-xs font-semibold text-emerald-200">{signalAlerts.picks.length} ready</span> : monitor.hits.length > 0 ? <span className="rounded-full bg-emerald-300/10 px-2 py-0.5 text-xs font-semibold text-emerald-200">🔔 {monitor.hits.length} at level</span> : undefined}>
-        <SignalCenter alerts={signalAlerts} monitor={monitor} rows={scannerRows} monitored={monitored} onToggleMonitor={toggleMonitor} onClearMonitored={clearMonitored} tab={signalTab} onTabChange={setSignalTab}
+      <div className="mx-auto max-w-[1680px] px-4 py-5 lg:px-8 lg:py-7">
+        <SignalCenter alerts={signalAlerts} tab={signalTab} onTabChange={setSignalTab}
           now={scannerNow} scanning={scannerRunning} live={scannerLive}
-          onReview={reviewSignal} onPaper={row => requestTrade(row, "PAPER")} positioning={positioning.data} reviews={reviews} onReviewed={review => setReviews(current => ({ ...current, [review.planKey]: review }))}/>
-        </Section>
+          onReview={reviewSignal} onPaper={row => requestTrade(row, "PAPER")}/>
         <Collapsible
           id="opportunities"
           open={opportunitiesOpen}
@@ -2009,14 +1731,7 @@ export default function Home() {
                 <span className="font-mono text-xs text-slate-500">
                   {lastScan
                     ? "Last scan " +
-                      new Intl.DateTimeFormat("en-GB", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        second: "2-digit",
-                        timeZone: "UTC",
-                        hour12: false,
-                      }).format(lastScan) +
-                      "Z"
+                      melbourneStamp(lastScan)
                     : "Awaiting first scan"}
                 </span>
               </div>
@@ -2187,7 +1902,7 @@ export default function Home() {
                     ))}
               </div>
               {riskFilter === "ALL" && directionFilter === "BOTH" && pendingMarkets.map(item => <div key={item.symbol} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] px-4 py-3 text-sm"><span className="font-mono text-slate-300">{item.symbol} · {formatPrice(item.lastPrice)}</span><span className="text-xs text-slate-500">{scanFailures[item.symbol] ? "Data unavailable · ungraded · retry next scan" : "Analysis queued · ungraded"}</span></div>)}
-              <p className="text-xs text-slate-500">¹ Net R deducts estimated spread, fees and slippage; actual fills and funding can reduce returns further. {pendingMarkets.length} ungraded markets remain in All; no rating is invented for missing data.</p>
+              <p className="text-xs text-slate-500">¹ Net R subtracts current spread only; fees, slippage and funding can reduce returns further. {pendingMarkets.length} ungraded markets remain in All; no rating is invented for missing data.</p>
               {!scannerRunning && !filteredRows.length && !pendingMarkets.length ? (
                 <div className="rounded-2xl border border-dashed border-white/[0.08] py-12 text-center">
                   <BarChart3 className="mx-auto h-6 w-6 text-slate-700" />
@@ -2207,11 +1922,6 @@ export default function Home() {
           </div>
         ) : null}
 
-        <Section id="positioning-section" storageKey="positioning" title="Whales & crowd positioning" subtitle="Top Hyperliquid traders' live positions and Bybit's long/short ratio, judged against each plan" icon={<Fish className="h-5 w-5"/>}>
-          <PositioningPanel targets={positioningTargets} positioning={positioning}/>
-        </Section>
-
-        <Section id="chart-section" storageKey="chart" title={"Chart, entry plan & trade manager · " + symbol} subtitle="Live analysis of the selected pair, entry instructions, sizing and your tracked trades" icon={<Radar className="h-5 w-5"/>}>
         <section id="chart-focus" className="scroll-mt-52 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#08111b]/90 shadow-[0_34px_110px_-72px_rgba(45,212,191,0.8)]">
           <div className="border-b border-white/[0.07] p-4 sm:p-5 lg:p-6">
             <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
@@ -2344,14 +2054,6 @@ export default function Home() {
                 </p>
                 <button type="button" onClick={() => setChartFullscreen(true)} aria-label="Expand chart full screen" className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"><Maximize2 className="h-4 w-4"/></button>
               </div>
-              <p className="mb-2 text-sm text-slate-400" role="status">{workspaceSync.status}</p>
-              {workspaceSync.conflict && <Button variant="outline" onClick={workspaceSync.loadCloud}>Back up device settings and load cloud settings</Button>}
-              <div className="mb-3 flex flex-wrap items-center gap-3 text-sm text-slate-300">
-                <span className={candlesCurrent ? "text-emerald-300" : "text-amber-300"}>{candlesCurrent ? "Candles current" : "Candles stale / reconnecting"}</span>
-                <span>{candles.length.toLocaleString()} candles · oldest {candles[0] ? new Date(candles[0].time).toLocaleDateString("en-AU", {timeZone:"Australia/Melbourne"}) : "—"}</span>
-                <Button variant="outline" disabled={olderLoading || historyEnd || loading || dataMode !== "LIVE"} onClick={() => void loadOlderCandles()}>{olderLoading ? "Loading history…" : historyEnd ? "Start of available Bybit history" : "Load 1,000 older candles"}</Button>
-                {historyError && <span role="alert" className="text-amber-300">{historyError}</span>}
-              </div>
               <MarketChart
                 candles={candles}
                 analysis={analysis}
@@ -2396,7 +2098,7 @@ export default function Home() {
                         : "text-slate-400 hover:bg-white/[0.04] hover:text-white")
                     }
                   >
-                    <span className="block text-xs font-bold">Current-price check</span>
+                    <span className="block text-xs font-bold">Enter now</span>
                     <span className="mt-0.5 block text-xs opacity-70">
                       Close TP map
                     </span>
@@ -2436,15 +2138,6 @@ export default function Home() {
                   />
                 </div>
 
-                <div className="mt-4 rounded-xl border border-cyan-300/20 bg-cyan-300/5 p-3 text-sm">
-                  <p className="font-semibold text-cyan-200">{activeLock ? "Fixed plan — entry, stop and targets locked" : "Developing setup — not an entry signal yet"}</p>
-                  <p className="mt-1 text-slate-300">{activeLock ? "New candles cannot move these levels. A stop touch, failed zone or expiry cancels this plan." : "Wait for closed-candle confirmation. The draft can change as structure develops; an approved signal locks automatically."}</p>
-                  {activeLock && <Button className="mt-2" variant="outline" onClick={() => {setLockedPlan(null); setHistoryReload(value => value + 1); setLoading(true);}}>Discard plan and request fresh analysis</Button>}
-                </div>
-                <div className="mt-4"><EntryInstructions plan={analysis.executionPlan} targets={analysis.takeProfits}
-                  quantity={activeLeveragePlan.quantity} riskAmount={activeLeveragePlan.actualRiskAmount} leverage={activeLeveragePlan.recommendedLeverage}
-                  ready={entryMode === "MARKET" ? immediateSizingReady : sizingReady}
-                  reason={entryMode === "MARKET" ? currentEntryStatusReason : !setupReady && analysis.executionPlan.status === "READY" ? "Entry timing passed. Verify live data, exchange limits, BTC context and account sizing before entry." : undefined}/></div>
                 {entryMode === "MARKET" ? (
                   <div className="mt-4 rounded-2xl border border-violet-300/15 bg-violet-300/[0.055] p-3">
                     <p className="flex items-center gap-2 text-xs font-semibold text-violet-200">
@@ -2452,15 +2145,24 @@ export default function Home() {
                       Aggressive alternative · reduced risk
                     </p>
                     <p className="mt-1.5 text-xs leading-5 text-slate-400">
-                      Nearby targets use the same retest and no-chase rules. The stop
-                      stays outside the invalidation structure; a smaller target does not justify a tighter stop.
+                      It does not override the preferred setup. The stop is tighter,
+                      exits are nearer, and normal market noise can end the trade sooner.
                     </p>
                   </div>
-                ) : null}
+                ) : (
+                  <div className={"mt-4 rounded-2xl border p-3 " + scalpStatusTone}>
+                    <p className="text-xs font-bold uppercase tracking-[0.14em]">
+                      {analysis.scalpPlan.status}
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-slate-300">
+                      {analysis.scalpPlan.cancelText}
+                    </p>
+                  </div>
+                )}
 
                 <div className="mt-4 grid grid-cols-2 gap-2">
                   {[
-                    [(entryMode === "MARKET" ? immediateSizingReady : sizingReady) ? "ENTRY QUOTE" : "CONDITIONAL ENTRY", formatPrice(activePlanEntry), "text-cyan-200"],
+                    ["ENTRY", formatPrice(activePlanEntry), "text-cyan-200"],
                     ["HARD STOP", formatPrice(activePlanStop), "text-rose-300"],
                     ["MAX RISK", activeRiskLabel, "text-amber-200"],
                     ["LEVERAGE", activeLeverageLabel, "text-violet-200"],
@@ -2831,7 +2533,6 @@ export default function Home() {
             </Accordion>
           </section>
         </div>
-        </Section>
 
         <section id="shortlist" className="sticky bottom-20 z-30 mt-5 rounded-2xl border border-cyan-300/15 bg-[#0c141d]/95 p-3 shadow-2xl backdrop-blur-2xl md:bottom-4">
           <div className="flex flex-col gap-3 md:flex-row md:items-center"><div className="min-w-40"><p className="text-sm font-semibold text-cyan-100">Qualified shortlist</p><p className="mt-1 text-xs text-slate-500">{flexibility} · max 2 ideas</p></div><div className="flex min-w-0 flex-1 snap-x gap-3 overflow-x-auto">{mediumRiskPicks.length ? mediumRiskPicks.map(pick => <div key={pick.row.symbol} className="flex min-w-[280px] flex-1 snap-center items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3"><button type="button" onClick={() => selectScannerRecommendation(pick.row)} className="text-left"><span className="block font-mono text-sm font-bold text-white">{pick.row.symbol} · {pick.row.ratingGrade}</span><span className="mt-1 block text-xs text-slate-400">{pick.row.bias} · {pick.row.riskBand} · {pick.leverage}× · {pick.row.netRewardR.toFixed(2)}R</span></button><Button type="button" size="sm" onClick={() => requestTrade(pick.row, "PAPER")}>Paper trade</Button></div>) : <p className="py-2 text-sm text-slate-500">No complete entry-ready setup yet. All other possibilities remain in the scanner.</p>}</div></div>
@@ -2841,14 +2542,7 @@ export default function Home() {
             <Gauge className="h-3.5 w-3.5" />
             {lastUpdate
               ? "Last exchange event " +
-                new Intl.DateTimeFormat("en-GB", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  second: "2-digit",
-                  timeZone: "UTC",
-                  hour12: false,
-                }).format(lastUpdate) +
-                "Z"
+                melbourneStamp(lastUpdate)
               : "Awaiting exchange event"}
           </span>
           <span className="flex items-center gap-2">
@@ -2860,11 +2554,10 @@ export default function Home() {
             No setup or leverage suggestion guarantees profit.
           </span>
         </footer>
-        </div>
       </div>
       <Sheet open={navOpen} onOpenChange={setNavOpen}><SheetContent side="left" className="w-72 border-white/10 bg-[#0a0b0f]"><SheetHeader><SheetTitle>Boma Scans</SheetTitle><SheetDescription>Your trading workspace</SheetDescription></SheetHeader><nav aria-label="Workspace navigation" className="space-y-2 px-4">{[["signals-center", "Signals", Radio], ["notifications", "Notifications", Bell], ["opportunities", "Scanner", Radar], ["chart-focus", "Chart focus", LineChart], ["trade-manager", "Trade manager", BriefcaseBusiness], ["shortlist", "Shortlist", Target], ["trade-journal", "Journal", BookOpen]].map(([id,label,Icon]) => { const NavIcon = Icon as typeof Radar; return <button key={String(id)} type="button" onClick={() => navigateSection(String(id))} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-slate-300 hover:bg-cyan-300/10 hover:text-cyan-200"><NavIcon className="h-4 w-4"/>{String(label)}</button>;})}</nav></SheetContent></Sheet>
       <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex justify-around border-t border-white/10 bg-[#0a0b0f]/95 px-3 py-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur md:hidden">{[["signals-center", "Signals", Radio], ["notifications", "Alerts", Bell], ["chart-focus", "Chart", LineChart], ["trade-manager", "Trades", BriefcaseBusiness]].map(([id,label,Icon]) => {const NavIcon = Icon as typeof Radar; return <button type="button" key={String(id)} onClick={() => navigateSection(String(id))} className="flex min-w-14 flex-col items-center gap-1 text-xs text-slate-400"><NavIcon className="h-5 w-5"/>{String(label)}</button>;})}</nav>
       <Dialog open={chartFullscreen} onOpenChange={setChartFullscreen}><DialogContent className="h-[95dvh] w-[98vw] max-w-none overflow-hidden border-white/10 bg-[#080d15] p-3 sm:max-w-none"><DialogTitle className="text-sm">{symbol} · {intervalLabel} chart</DialogTitle><DialogDescription className="text-xs text-slate-500">Zoom with the wheel or buttons; drag to pan. {entryMode === "MARKET" ? "Current-entry" : "Preferred"} levels.</DialogDescription><MarketChart candles={candles} analysis={analysis} symbol={symbol} intervalLabel={intervalLabel} loading={loading} style={style} entryMode={entryMode} currentEntryStatus={currentEntryStatus} preferredEntryReady={setupReady} fullscreen /></DialogContent></Dialog>
     </main>
-  </>);
+  );
 }

@@ -1,4 +1,4 @@
-import type { MarketAnalysis, TradingStyle } from "@/app/before-telegram/_src/lib/market";
+import type { MarketAnalysis, TradingStyle } from "@/app/lib/chatgpt-scanner/market";
 
 export const ADAPTIVE_STYLE_MAX_LEVERAGE: Record<TradingStyle, number> = {
   SCALP: 10,

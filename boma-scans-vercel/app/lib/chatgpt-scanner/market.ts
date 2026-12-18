@@ -1,8 +1,6 @@
-import { targetBudget, TARGET_EXIT_WEIGHTS, MIN_WEIGHTED_REWARD_R } from "@/app/before-telegram/_src/lib/target-policy";
-import { relativeRiskBand, type FlexibilityMode, type QualityOverride } from "@/app/before-telegram/_src/lib/entry-policy";
-import { buildEntryExecutionPlan, type EntryExecutionPlan } from "@/app/before-telegram/_src/lib/entry-execution";
+import { relativeRiskBand, resolveEntryTiming, type FlexibilityMode, type QualityOverride } from "@/app/lib/chatgpt-scanner/entry-policy";
 
-export type AnalysisOptions = { flexibility?: FlexibilityMode; takerFeePct?: number; slippagePct?: number; now?: number };
+export type AnalysisOptions = { flexibility?: FlexibilityMode; takerFeePct?: number; slippagePct?: number };
 
 export type Candle = {
   time: number;
@@ -14,7 +12,6 @@ export type Candle = {
 };
 
 export type MarketTicker = {
-  updatedAt?: number;
   symbol: string;
   lastPrice: number;
   markPrice: number;
@@ -129,7 +126,6 @@ export type ImmediateEntryPlan = {
 };
 
 export type MarketAnalysis = {
-  executionPlan: EntryExecutionPlan;
   flexibility: FlexibilityMode;
   confirmationPath: string;
   qualityOverride: QualityOverride;
@@ -198,8 +194,6 @@ export type MarketAnalysis = {
   };
   structure: {
     bos: "BULLISH" | "BEARISH" | "NONE";
-    bosLevel: number | null;
-    bosTime: number | null;
     choch: "BULLISH" | "BEARISH" | "NONE";
     chochLevel: number | null;
     chochTime: number | null;
@@ -213,7 +207,6 @@ export type MarketAnalysis = {
 };
 
 export type ScannerRow = {
-  executionPlan: EntryExecutionPlan;
   flexibility: FlexibilityMode;
   entryChecks: EntryCheck[];
   qualityOverride: QualityOverride;
@@ -270,7 +263,6 @@ export type ScannerRow = {
 };
 
 type BybitPayload = {
-  time?: number;
   error?: string;
   result?: {
     list?: unknown[];
@@ -287,8 +279,8 @@ export const STYLE_CONFIG: Record<
     interval: "5",
     description: "5m execution · 15m/1h context",
   },
-  DAY: { label: "Day", interval: "60", description: "1h signals · 4h/1D context" },
-  SWING: { label: "Swing", interval: "240", description: "4h execution · 1D/1W context" },
+  DAY: { label: "Day", interval: "15", description: "15m execution · 1h/4h context" },
+  SWING: { label: "Swing", interval: "60", description: "1h execution · 4h/1D context" },
   POSITION: {
     label: "Position",
     interval: "240",
@@ -309,7 +301,6 @@ export const TIMEFRAMES = [
   { value: "15", label: "15m" },
   { value: "30", label: "30m" },
   { value: "60", label: "1H" },
-  { value: "120", label: "2H" },
   { value: "240", label: "4H" },
   { value: "D", label: "1D" },
 ];
@@ -443,7 +434,6 @@ export async function fetchKlines(
   interval: string,
   limit = 260,
   signal?: AbortSignal,
-  end?: number,
 ) {
   const params = new URLSearchParams({
     kind: "kline",
@@ -451,7 +441,6 @@ export async function fetchKlines(
     interval,
     limit: String(limit),
   });
-  if (end !== undefined) params.set("end", String(end));
   const response = await fetch("/api/bybit?" + params.toString(), {
     cache: "no-store",
     signal,
@@ -460,7 +449,7 @@ export async function fetchKlines(
   if (!response.ok || !Array.isArray(payload?.result?.list)) {
     throw new Error(payload?.error || "Kline history unavailable.");
   }
-  const bars = (payload.result.list as unknown[][])
+  return (payload.result.list as unknown[][])
     .map((row) => ({
       time: asNumber(row[0]),
       open: asNumber(row[1]),
@@ -470,13 +459,6 @@ export async function fetchKlines(
       volume: asNumber(row[5]),
     }))
     .reverse();
-  if (bars.some((bar, index) => !Number.isFinite(bar.time) || bar.time <= 0 ||
-      [bar.open, bar.high, bar.low, bar.close].some(price => !Number.isFinite(price) || price <= 0) ||
-      bar.high < Math.max(bar.open, bar.close, bar.low) || bar.low > Math.min(bar.open, bar.close) ||
-      bar.volume < 0 || (index > 0 && bar.time <= bars[index - 1].time))) {
-    throw new Error("Invalid or unordered candle history. Refresh before entering.");
-  }
-  return bars;
 }
 
 export async function fetchTickers(signal?: AbortSignal) {
@@ -502,9 +484,7 @@ export async function fetchTicker(symbol: string, signal?: AbortSignal) {
   if (!response.ok || !raw) {
     throw new Error(payload?.error || "Ticker unavailable.");
   }
-  const ticker = normalizeTicker(raw);
-  if (ticker.symbol !== symbol || ticker.lastPrice <= 0 || !Number.isFinite(payload.time) || !payload.time) throw new Error("Invalid or undated Bybit quote.");
-  return {...ticker, updatedAt: payload.time};
+  return normalizeTicker(raw);
 }
 
 export function ema(values: number[], period: number) {
@@ -634,25 +614,18 @@ function lastValue(values: number[], fallback = 0) {
 
 function findStructure(candles: Candle[]) {
   const current = candles[candles.length - 1];
+  const prior = candles.slice(-22, -1);
   const recent = candles.slice(-12, -1);
+  const priorHigh = Math.max(...prior.map((candle) => candle.high));
+  const priorLow = Math.min(...prior.map((candle) => candle.low));
   const recentHigh = Math.max(...recent.map((candle) => candle.high));
   const recentLow = Math.min(...recent.map((candle) => candle.low));
-  // Retain a recent break level through its later retest, instead of forgetting
-  // it as soon as the next candle stops making new highs/lows.
-  let bos: MarketAnalysis["structure"]["bos"] = "NONE";
-  let bosLevel: number | null = null;
-  let bosTime: number | null = null;
-  for (let i = Math.max(21, candles.length - 6); i < candles.length; i++) {
-    const sample = candles.slice(i - 21, i);
-    const high = Math.max(...sample.map(bar => bar.high));
-    const low = Math.min(...sample.map(bar => bar.low));
-    const bar = candles[i];
-    if (bar.close > high) { bos = "BULLISH"; bosLevel = high; bosTime = bar.time; }
-    else if (bar.close < low) { bos = "BEARISH"; bosLevel = low; bosTime = bar.time; }
-  }
-  if (bosLevel !== null && (bos === "BULLISH" ? current.close < bosLevel : current.close > bosLevel)) {
-    bos = "NONE"; bosLevel = null; bosTime = null;
-  }
+  const bos =
+    current.close > priorHigh
+      ? "BULLISH"
+      : current.close < priorLow
+        ? "BEARISH"
+        : "NONE";
   const sweep =
     current.low < recentLow && current.close > recentLow
       ? "BULLISH"
@@ -726,8 +699,6 @@ function findStructure(candles: Candle[]) {
 
   return {
     bos,
-    bosLevel,
-    bosTime,
     choch,
     chochLevel,
     chochTime,
@@ -766,7 +737,6 @@ function buildTechnicalTargets(input: {
   atrValue: number;
   ema21: number;
   structure: MarketAnalysis["structure"];
-  style: TradingStyle;
 }) {
   const {
     execution,
@@ -1074,10 +1044,9 @@ function buildTechnicalTargets(input: {
     );
   });
 
-  const budget = targetBudget(execution,bias,atrValue,input.style);
-  const minimumDistance = atrValue * 0.12;
-  const maximumDistance = budget.distance;
-  const tolerance = Math.max(atrValue * 0.06, entry * 0.00005);
+  const minimumDistance = Math.max(atrValue * 0.5, risk * 0.55);
+  const maximumDistance = Math.max(atrValue * 20, risk * 12);
+  const tolerance = Math.max(atrValue * 0.2, entry * 0.00045);
   const eligible = candidates
     .filter((candidate) => {
       const distance = sign * (candidate.price - entry);
@@ -1105,9 +1074,15 @@ function buildTechnicalTargets(input: {
     }
   }
 
-  const minimumSpacing = atrValue * 0.08;
+  const minimumSpacing = Math.max(atrValue * 0.42, risk * 0.3);
   const selected: typeof clusters = [];
-  const targetHorizons = [0.18,0.34,0.55,0.78,1].map((fraction,index)=>Math.max(minimumDistance+minimumSpacing*index,budget.distance*fraction));
+  const targetHorizons = [0.65, 1.35, 2.4, 3.8, 5.8].map((multiple, index) =>
+    Math.max(
+      minimumDistance + minimumSpacing * index,
+      risk * multiple,
+      atrValue * [0.8, 1.45, 2.35, 3.7, 5.8][index],
+    ),
+  );
   for (const desiredDistance of targetHorizons) {
     const previousDistance = selected.length
       ? sign * (selected[selected.length - 1].price - entry)
@@ -1115,7 +1090,6 @@ function buildTechnicalTargets(input: {
     const viable = clusters.filter(
       (cluster) =>
         (selected.length >= 3 || cluster.candidates.some((candidate) => candidate.structural)) &&
-        sign * (cluster.price - entry) <= budget.distance &&
         sign * (cluster.price - entry) >=
         Math.max(minimumDistance, previousDistance + (selected.length ? minimumSpacing : 0)),
     );
@@ -1129,7 +1103,7 @@ function buildTechnicalTargets(input: {
         const structuralCount = cluster.candidates.filter(
           (candidate) => candidate.structural,
         ).length;
-        const undershootPenalty = 0;
+        const undershootPenalty = distance < desiredDistance * 0.78 ? 0.85 : 0;
         return {
           cluster,
           rank:
@@ -1143,14 +1117,17 @@ function buildTechnicalTargets(input: {
     if (selectedCluster) {
       selected.push(selectedCluster);
     } else {
-      const fallbackDistance = Math.max(desiredDistance, previousDistance + minimumSpacing);
+      const fallbackDistance = Math.max(
+        desiredDistance,
+        previousDistance + minimumSpacing,
+      );
       selected.push({
         price: entry + sign * fallbackDistance,
         candidates: [
           {
             price: entry + sign * fallbackDistance,
             weight: 0.8,
-            source: "No confirmed objective",
+            source: selected.length < 3 ? "No confirmed objective" : "Adaptive volatility map",
             detail: selected.length < 3 ? "Not enough technical evidence for this inner target; this map cannot approve entry." : "A nonlinear ATR/EMA extension beyond the last confirmed objective.",
             structural: false,
           },
@@ -1159,7 +1136,7 @@ function buildTechnicalTargets(input: {
     }
   }
 
-  const exitPcts = TARGET_EXIT_WEIGHTS;
+  const exitPcts = [20, 20, 20, 15, 25];
   const levels = selected.slice(0, 5).map<TakeProfitLevel>((cluster, index) => {
     const ranked = [...cluster.candidates].sort(
       (first, second) => targetPriority(first.source) - targetPriority(second.source) || second.weight - first.weight,
@@ -1183,7 +1160,7 @@ function buildTechnicalTargets(input: {
         ? " Confluence: " + sources.slice(0, 3).join(" + ") + "."
         : "";
     return {
-      available: primary.source !== "No confirmed objective" && Math.abs(price-entry)<=budget.distance,
+      available: primary.source !== "No confirmed objective",
       confluenceCount: sources.filter((source) => source !== "No confirmed objective").length,
       level: (index + 1) as TakeProfitLevel["level"],
       price,
@@ -1570,39 +1547,75 @@ export function analyzeMarket(
   const recent = usable.slice(-42);
   const support = Math.min(...recent.map((candle) => candle.low));
   const resistance = Math.max(...recent.map((candle) => candle.high));
-  const breakLevel = setupType === "CHoCH REVERSAL" ? structure.chochLevel : structure.bosLevel;
-  const breakTime = setupType === "CHoCH REVERSAL" ? structure.chochTime : structure.bosTime;
-  const breakZone = breakLevel && ["CHoCH REVERSAL", "BREAKOUT"].includes(setupType)
-    ? {low: breakLevel - atrValue * 0.16, high: breakLevel + atrValue * 0.16} : null;
-  const matchingZone = breakZone ?? (structure.pullback?.side === bias ? structure.pullback
-    : structure.orderBlock?.side === bias ? structure.orderBlock
-    : structure.fvg?.side === bias ? structure.fvg : null);
-  const zoneSource = breakZone ? (setupType === "CHoCH REVERSAL" ? "CHoCH retest" : "Broken swing retest")
-    : structure.pullback?.side === bias ? structure.pullback.reference
-    : structure.orderBlock?.side === bias ? "ORDER BLOCK" : structure.fvg?.side === bias ? "FVG" : "EMA21 pullback";
-  // Anchored to closed-candle structure. A live quote cannot drag this zone upward/downward.
-  const entryLow = matchingZone?.low ?? currentEma21 - atrValue * 0.18;
-  const entryHigh = matchingZone?.high ?? currentEma21 + atrValue * 0.18;
+  const chochRetestZone =
+    structure.chochLevel && structure.choch === sideStructure
+      ? {
+          side: bias,
+          low: structure.chochLevel - atrValue * 0.2,
+          high: structure.chochLevel + atrValue * 0.2,
+        }
+      : null;
+  const matchingZone =
+    setupType === "CHoCH REVERSAL" && chochRetestZone
+      ? chochRetestZone
+      : structure.pullback?.side === bias
+        ? structure.pullback
+        : structure.orderBlock?.side === bias
+          ? structure.orderBlock
+          : structure.fvg?.side === bias
+            ? structure.fvg
+            : chochRetestZone;
+  const matchingZoneIsNear = matchingZone
+    ? matchingZone.low <= marketPrice + atrValue * 1.4 &&
+      matchingZone.high >= marketPrice - atrValue * 2.4
+    : false;
+  const fallbackCenter =
+    bias === "LONG"
+      ? Math.min(marketPrice, currentEma21 + atrValue * 0.12)
+      : Math.max(marketPrice, currentEma21 - atrValue * 0.12);
+  let entryLow = matchingZoneIsNear
+    ? matchingZone!.low
+    : fallbackCenter - atrValue * 0.18;
+  let entryHigh = matchingZoneIsNear
+    ? matchingZone!.high
+    : fallbackCenter + atrValue * 0.18;
+  if (entryHigh - entryLow > atrValue * 0.8) {
+    const center = (entryHigh + entryLow) / 2;
+    entryLow = center - atrValue * 0.4;
+    entryHigh = center + atrValue * 0.4;
+  }
+  entryLow = Math.max(Number.EPSILON, entryLow);
+  entryHigh = Math.max(entryLow + Number.EPSILON, entryHigh);
+  const plannedZoneEntry = (entryLow + entryHigh) / 2;
   const strongClose = Boolean(
     Math.abs(current.close - current.open) / candleRange >= 0.55 &&
-    (bias === "LONG" ? current.close > previous.high && closeLocation >= 0.72
+    (bias === "LONG"
+      ? current.close > previous.high && closeLocation >= 0.72
       : current.close < previous.low && closeLocation <= 0.28),
   );
-  const executionIntervalMs = Math.max(60_000, current.time - previous.time);
-  const executionPrice = bias === "LONG" ? Math.max(marketPrice, ticker?.ask1Price ?? 0)
-    : Math.min(marketPrice, ticker?.bid1Price || marketPrice);
-  const locationPlan = buildEntryExecutionPlan({
-    candles: usable, liveCandle: executionSource[executionSource.length - 1], side: bias,
-    marketPrice: executionPrice, zoneLow: entryLow, zoneHigh: entryHigh, zoneSource,
-    ema21: currentEma21, atr: atrValue, intervalMs: executionIntervalMs,
-    now: options.now ?? Date.now(), breakTime,
+  const alternativeTiming = resolveEntryTiming({
     mode: flexibility, setupType, score, threshold: setupThreshold,
-    confluence: structuralConfluence, frames: trendFrames, strongClose,
-    structureReady: setupStructureReady, momentumAligned,
+    confluence: structuralConfluence, frames: trendFrames,
+    plannedTriggerPassed: false, strongClose, structureReady: setupStructureReady,
+    momentumAligned, invalidated: false,
+    notChased: Math.abs(marketPrice - current.close) <= atrValue * 0.35 &&
+      (bias === "LONG" ? marketPrice <= currentEma21 + atrValue * 2 : marketPrice >= currentEma21 - atrValue * 2),
   });
-  const entry = locationPlan.entry;
-  const stop = locationPlan.stop;
-  const risk = Math.max(Math.abs(entry - stop), Number.EPSILON);
+  const entry =
+    alternativeTiming.passed ? marketPrice : style === "SCALP" ||
+    setupType === "PULLBACK" ||
+    setupType === "CHoCH REVERSAL"
+      ? plannedZoneEntry
+      : marketPrice;
+  const rawStop =
+    bias === "LONG"
+      ? Math.min(support, entry - atrValue * 1.15)
+      : Math.max(resistance, entry + atrValue * 1.15);
+  const stop =
+    bias === "LONG"
+      ? Math.max(rawStop, entry - atrValue * 2.2)
+      : Math.min(rawStop, entry + atrValue * 2.2);
+  const risk = Math.max(Math.abs(entry - stop), atrValue * 0.7);
   const targetAnalysis = buildTechnicalTargets({
     execution: usable,
     context: contextUsable,
@@ -1613,7 +1626,6 @@ export function analyzeMarket(
     atrValue,
     ema21: currentEma21,
     structure,
-    style,
   });
   const takeProfits = targetAnalysis.levels;
   const [tp1, tp2, tp3, tp4, tp5] = takeProfits.map((target) => target.price);
@@ -1622,10 +1634,9 @@ export function analyzeMarket(
     0,
   );
   const executionCostR = spreadAbsolute / risk;
-  const estimatedRoundTripCostR = entry * 2 * ((options.takerFeePct ?? 0.055) + (options.slippagePct ?? 0.02)) / 100 / risk;
-  const netRewardR = Math.max(0, weightedRewardR - executionCostR - estimatedRoundTripCostR);
+  const netRewardR = Math.max(0, weightedRewardR - executionCostR);
   const breakEvenWinRatePct =
-    Math.min(100, ((1 + executionCostR + estimatedRoundTripCostR) / (weightedRewardR + 1)) * 100);
+    ((1 + executionCostR) / (weightedRewardR + 1)) * 100;
   const maximumSpreadPct: Record<TradingStyle, number> = {
     SCALP: 0.08,
     DAY: 0.12,
@@ -1675,12 +1686,50 @@ export function analyzeMarket(
         ? "WATCH"
         : "NO TRADE";
   const direction: Direction = decision === "NO TRADE" ? "WAIT" : bias;
-  const trigger = locationPlan.trigger;
-  const planInvalidated = locationPlan.status === "INVALIDATED";
-  const timing = {passed: locationPlan.timingReady, path: locationPlan.confirmationPath};
+  const trigger =
+    bias === "LONG"
+      ? entryHigh + atrValue * 0.04
+      : entryLow - atrValue * 0.04;
+  const recentEntryTouch = usable
+    .slice(-4)
+    .some((candle) => candle.low <= entryHigh && candle.high >= entryLow);
+  const triggerConfirmed =
+    bias === "LONG" ? current.close >= trigger : current.close <= trigger;
+  const confirmationNotChased =
+    bias === "LONG"
+      ? marketPrice <= trigger + atrValue * 0.35
+      : marketPrice >= trigger - atrValue * 0.35;
+  const chochRetestConfirmed = Boolean(
+    structure.chochTime &&
+      usable
+        .filter((candle) => candle.time > structure.chochTime!)
+        .slice(-3)
+        .some((candle) => candle.low <= entryHigh && candle.high >= entryLow),
+  );
+  const triggerReady =
+    recentEntryTouch && triggerConfirmed && confirmationNotChased;
+  const requiresPlannedTrigger =
+    style === "SCALP" ||
+    setupType === "PULLBACK" ||
+    setupType === "CHoCH REVERSAL";
+  const planInvalidated =
+    bias === "LONG" ? marketPrice <= stop : marketPrice >= stop;
+  const plannedTriggerPassed = Boolean(
+    !requiresPlannedTrigger ||
+      (triggerReady &&
+        (setupType !== "CHoCH REVERSAL" || chochRetestConfirmed)),
+  );
+  const timing = resolveEntryTiming({
+    mode: flexibility, setupType, score, threshold: setupThreshold,
+    confluence: structuralConfluence, frames: trendFrames,
+    plannedTriggerPassed, strongClose, structureReady: setupStructureReady,
+    momentumAligned, invalidated: planInvalidated,
+    notChased: Math.abs(marketPrice - current.close) <= atrValue * 0.35 &&
+      (bias === "LONG" ? marketPrice <= currentEma21 + atrValue * 2 : marketPrice >= currentEma21 - atrValue * 2),
+  });
   const riskRewardReady = Boolean(
-    takeProfits.every((target) => target.available) && takeProfits[0].rewardR > executionCostR + estimatedRoundTripCostR && weightedRewardR >= MIN_WEIGHTED_REWARD_R &&
-      netRewardR >= MIN_WEIGHTED_REWARD_R - spreadCostLimitR[style] &&
+    takeProfits.every((target) => target.available) && weightedRewardR >= 2.5 &&
+      netRewardR >= 2.5 - spreadCostLimitR[style] &&
       targetAnalysis.targetReliability >= 55 &&
       targetAnalysis.structuralTargets >= 2,
   );
@@ -1735,12 +1784,23 @@ export function analyzeMarket(
     },
     {
       id: "trigger",
-      label: "Entry location & closed-candle trigger",
-      status: planInvalidated || locationPlan.status === "BLOCKED" || locationPlan.status === "EXPIRED"
-        ? "FAIL" : timing.passed ? "PASS" : "WAIT",
+      label: requiresPlannedTrigger ? "Retest & candle trigger" : "Execution timing",
+      status: planInvalidated
+        ? "FAIL"
+        : timing.passed
+          ? "PASS"
+          : "WAIT",
       required: true,
       weight: 16,
-      detail: locationPlan.reason,
+      detail: planInvalidated
+        ? "Price crossed the structural invalidation before entry."
+        : timing.passed
+          ? requiresPlannedTrigger
+            ? timing.path + " · " + flexibility + " mode; no-chase check passed."
+            : "Entry is at the live plan price and has not been chased."
+          : setupType === "CHoCH REVERSAL"
+            ? "Wait for the CHoCH retest and trigger close."
+            : "Wait for a zone touch and closed-candle rejection trigger.",
     },
     {
       id: "momentum",
@@ -1823,7 +1883,7 @@ export function analyzeMarket(
         targetAnalysis.structuralTargets +
         "/5 structural and " +
         netRewardR.toFixed(2) +
-        "R after estimated spread, fees and slippage; funding excluded.",
+        "R after spread.",
     },
   ];
   const entryWeight = entryChecks.reduce((total, check) => total + check.weight, 0);
@@ -1859,17 +1919,15 @@ export function analyzeMarket(
     riskCapPct: 0.5,
   };
   const entryReady = baseEntryReady && (secondaryBorderline.length === 0 || qualityOverride.eligible);
-  const executionPlan: EntryExecutionPlan = locationPlan.status === "READY" && !entryReady
-    ? {...locationPlan, status: "BLOCKED", headline: "WAIT · ENTRY CHECKS",
-      reason: entryChecks.find(check => check.required && check.status !== "PASS")?.detail ?? "Setup score or candle conviction has not qualified. Do not enter yet."}
-    : locationPlan;
 
-
-  const immediateEntryPrice = executionPrice;
+  const immediateEntryPrice = marketPrice;
   const immediateMicroCandles = usable.slice(-10);
-  const immediateRawStop = bias === "LONG"
-    ? Math.min(stop, Math.min(...immediateMicroCandles.map(candle => candle.low)) - locationPlan.referenceAtr * 0.2)
-    : Math.max(stop, Math.max(...immediateMicroCandles.map(candle => candle.high)) + locationPlan.referenceAtr * 0.2);
+  const immediateRawStop =
+    bias === "LONG"
+      ? Math.min(...immediateMicroCandles.map((candle) => candle.low)) -
+        atrValue * 0.08
+      : Math.max(...immediateMicroCandles.map((candle) => candle.high)) +
+        atrValue * 0.08;
   const immediateRawStopDistance =
     bias === "LONG"
       ? immediateEntryPrice - immediateRawStop
@@ -2022,7 +2080,6 @@ export function analyzeMarket(
     absoluteVolatilityHalt ||
     spreadTooWide ||
     liquidityTooLow ||
-    !locationPlan.timingReady || !locationPlan.locationOkay ||
     planInvalidated || regime === "RANGING" || !momentumAligned || alignmentTooWeak ||
     participationTooLow || !setupStructureReady ||
     !immediateTargets.every((target) => target.available) ||
@@ -2088,8 +2145,7 @@ export function analyzeMarket(
       : immediateStatus === "ALLOW"
         ? "Use at most 0.45% account stop-risk; structural stops can still be hit by normal noise."
         : "Do not open the current-price plan while its execution gate is blocked.",
-    !locationPlan.timingReady ? locationPlan.reason
-      : !sufficientHistory ? "Insufficient verified history."
+    !sufficientHistory ? "Insufficient verified history."
       : !immediateTargets.every(target => target.available) ? "Nearby structure does not support all three inner targets."
       : immediateFirstTargetDistance <= immediateCost * 1.25 ? "TP1 does not clear estimated round-trip costs with the required buffer."
       : immediateNetRewardR < 0.6 ? "Weighted payoff after estimated fees, spread and slippage is below 0.60R."
@@ -2113,7 +2169,7 @@ export function analyzeMarket(
     weightedRewardR: immediateWeightedRewardR,
     netRewardR: immediateNetRewardR,
     estimatedCostPct,
-    stopSource: "Outside both the retest zone and 10 closed-candle swing + normal-range buffer; never clipped inward",
+    stopSource: "10 closed-candle micro swing + 0.08 ATR buffer; minimum 0.45 ATR noise allowance",
     deviationAtr: immediateDeviationAtr,
     maxRiskPct:
       immediateStatus === "ALLOW" ? 0.45 : immediateStatus === "CAUTION" ? 0.25 : 0,
@@ -2132,8 +2188,35 @@ export function analyzeMarket(
       : entryReady
         ? "ENTER"
         : "WAIT FOR TRIGGER";
-  const triggerText = executionPlan.reason;
-  const cancelText = executionPlan.cancelText;
+  const triggerText =
+    scalpStatus === "STAND ASIDE"
+      ? "No entry while a regime, session, funding or quality gate is closed."
+      : scalpStatus === "ENTER"
+        ? setupType +
+          " confirmed via " + timing.path.toLowerCase() + ". The displayed price must still pass a fresh-quote and no-chase check."
+        : setupType === "CHoCH REVERSAL"
+          ? "CHoCH detected at " +
+            formatPrice(structure.chochLevel ?? entry) +
+            ". Wait for a retest of the highlighted band and a close " +
+            (bias === "LONG" ? "above " : "below ") +
+            formatPrice(trigger) +
+            "."
+          : setupType === "PULLBACK"
+            ? "Let the pullback hold the " +
+              (structure.pullback?.reference ?? "entry") +
+              " zone, then require a rejection close " +
+              (bias === "LONG" ? "above " : "below ") +
+              formatPrice(trigger) +
+              "."
+            : bias === "LONG"
+              ? "Let price trade into the entry band, then require an execution-candle close above " +
+                formatPrice(trigger) +
+                "."
+              : "Let price trade into the entry band, then require an execution-candle close below " +
+                formatPrice(trigger) +
+                ".";
+  const cancelText =
+    "Cancel if the zone closes through, the stop is breached before entry, price runs more than 0.75 ATR without a fill, or the plan is older than 2 execution candles.";
   const riskMultiplier = clampValue(
     (regime === "WEAK TREND" ? 0.65 : 1) *
       (setupType === "CHoCH REVERSAL"
@@ -2200,7 +2283,6 @@ export function analyzeMarket(
 
   return {
     flexibility,
-    executionPlan,
     confirmationPath: timing.path,
     qualityOverride,
     direction,
@@ -2249,7 +2331,7 @@ export function analyzeMarket(
             target.confidence.toLowerCase() +
             " confidence).",
         ),
-        "After taking a partial, tighten only when a later confirmed structure supports the new stop; never widen existing risk.",
+        "After TP1, protect breakeven; after TP3, trail behind confirmed structure rather than widening risk.",
       ],
     },
     metrics: {
@@ -2606,7 +2688,6 @@ export function scannerRowFromAnalysis(
   );
   return {
     flexibility: analysis.flexibility,
-    executionPlan: analysis.executionPlan,
     entryChecks: analysis.entryChecks,
     qualityOverride: analysis.qualityOverride,
     analyzedAt: Date.now(),
@@ -2657,7 +2738,7 @@ export function scannerRowFromAnalysis(
     riskReason,
     btcRelationship: btc,
     reason: analysis.reasons[0],
-    gateReason: analysis.executionPlan.status !== "READY" ? analysis.executionPlan.reason :
+    gateReason:
       analysis.decision === "SETUP" && analysis.entryReady
         ? analysis.setupType +
           " passed all required TA, execution and target-map checks."
@@ -2784,11 +2865,11 @@ export function compactNumber(value: number) {
   }).format(value);
 }
 
-export function utcTime(time: number) {
+export function melbourneChartTime(time: number) {
   return new Intl.DateTimeFormat("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
-    timeZone: "UTC",
+    timeZone: "Australia/Melbourne",
     hour12: false,
   }).format(new Date(time));
 }

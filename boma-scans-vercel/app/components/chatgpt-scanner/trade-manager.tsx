@@ -1,9 +1,6 @@
 "use client";
 
-import { useAccountSync } from "@/app/before-telegram/_src/components/use-account-sync";
-import { acceptQuote, quoteIsFresh } from "@/app/before-telegram/_src/lib/quote-safety";
-
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -21,8 +18,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
-import { entryExecutionBlocker } from "@/app/before-telegram/_src/lib/entry-execution";
-import { EntryInstructions } from "@/app/before-telegram/_src/components/entry-instructions";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   AlertDialog,
@@ -56,15 +51,15 @@ import type {
   MarketAnalysis,
   MarketInstrument,
   TradingStyle,
-} from "@/app/before-telegram/_src/lib/market";
+} from "@/app/lib/chatgpt-scanner/market";
 import {
   fetchTicker,
   formatPrice,
-} from "@/app/before-telegram/_src/lib/market";
+} from "@/app/lib/chatgpt-scanner/market";
 import {
   ADAPTIVE_STYLE_MAX_LEVERAGE,
   buildAdaptiveLeveragePlan,
-} from "@/app/before-telegram/_src/lib/leverage";
+} from "@/app/lib/chatgpt-scanner/leverage";
 import {
   PRICE_STALE_AFTER_MS,
   TRADE_STORAGE_KEY,
@@ -76,9 +71,9 @@ import {
   evaluateTrade,
   getPortfolioGuard,
   parseStoredTrades,
-} from "@/app/before-telegram/_src/lib/trade-manager";
-import { MEDIUM_RISK_MAX_OPEN_RISK_PCT } from "@/app/before-telegram/_src/lib/recommendations";
-import { LiveValue } from "@/app/before-telegram/_src/components/live-value";
+} from "@/app/lib/chatgpt-scanner/trade-manager";
+import { MEDIUM_RISK_MAX_OPEN_RISK_PCT } from "@/app/lib/chatgpt-scanner/recommendations";
+import { LiveValue } from "@/app/components/chatgpt-scanner/live-value";
 
 type TradePrice = {
   price: number;
@@ -238,16 +233,6 @@ export function TradeManager({
     return () => window.clearTimeout(timer);
   }, []);
 
-  const applyCloudTrades = useCallback((items: {key:string;value:unknown}[]) => {
-    const incoming = parseStoredTrades(JSON.stringify(items.map(item=>item.value)));
-    setTrades(current => {
-      const merged = new Map(current.map(trade=>[trade.id,trade]));
-      for (const trade of incoming) merged.set(trade.id,trade);
-      return [...merged.values()].sort((a,b)=>b.openedAt-a.openedAt);
-    });
-  }, []);
-  const tradeSync = useAccountSync("trade", trades.map(trade=>({key:"trade/"+trade.id,value:trade})), applyCloudTrades, storageReady);
-
   useEffect(() => {
     if (!storageReady) return;
     try { window.localStorage.setItem(TRADE_STORAGE_KEY, JSON.stringify(trades)); }
@@ -281,23 +266,20 @@ export function TradeManager({
     let stopped = false;
     let attempts = 0;
 
-    let refreshing = false;
     async function refreshPrices() {
-      if (refreshing) return;
-      refreshing = true;
       const results = await Promise.allSettled(
         trackedSymbols.map((trackedSymbol) => fetchTicker(trackedSymbol)),
       );
-      refreshing = false;
       if (stopped) return;
+      const updatedAt = Date.now();
       setPrices((previous) => {
         const next = { ...previous };
         results.forEach((result, index) => {
-          if (result.status !== "fulfilled" || !acceptQuote(next[trackedSymbols[index]]?.updatedAt, result.value.updatedAt ?? 0, result.value.lastPrice)) return;
+          if (result.status !== "fulfilled" || !result.value.lastPrice) return;
           next[trackedSymbols[index]] = {
             price: result.value.lastPrice,
             markPrice: result.value.markPrice || result.value.lastPrice,
-            updatedAt: result.value.updatedAt!,
+            updatedAt,
           };
         });
         return next;
@@ -331,13 +313,13 @@ export function TradeManager({
           };
           if (!message.topic?.startsWith("tickers.") || !message.data) return;
           const raw = Array.isArray(message.data) ? message.data[0] : message.data;
-          if (stopped || !raw || !message.ts) return;
+          if (!raw || raw.lastPrice === undefined) return;
           const trackedSymbol = message.topic.slice("tickers.".length);
           setPrices((current) => {
             const previous = current[trackedSymbol];
             const price = Number(raw?.lastPrice ?? previous?.price ?? 0);
             const nextMarkPrice = Number(raw?.markPrice ?? previous?.markPrice ?? price);
-            if (!acceptQuote(previous?.updatedAt, message.ts!, price)) return current;
+            if (!Number.isFinite(price) || price <= 0) return current;
             return {
               ...current,
               [trackedSymbol]: {
@@ -346,7 +328,7 @@ export function TradeManager({
                   Number.isFinite(nextMarkPrice) && nextMarkPrice > 0
                     ? nextMarkPrice
                     : price,
-                updatedAt: message.ts!,
+                updatedAt: message.ts || Date.now(),
               },
             };
           });
@@ -402,15 +384,14 @@ export function TradeManager({
     const streamed = prices[trade.symbol];
     if (
       trade.symbol === symbol &&
-      feedLive && dataMode === "LIVE" &&
+      dataMode === "LIVE" &&
       currentPrice > 0 &&
       (currentPriceUpdatedAt ?? 0) >= (streamed?.updatedAt ?? 0)
     ) {
-      return { price: currentPrice, markPrice: markPrice || currentPrice, updatedAt: currentPriceUpdatedAt ?? 0 };
+      return { price: markPrice || currentPrice, updatedAt: currentPriceUpdatedAt ?? 0 };
     }
     return {
-      price: streamed?.price || trade.entryPrice,
-      markPrice: streamed?.markPrice || streamed?.price || trade.entryPrice,
+      price: streamed?.markPrice || streamed?.price || trade.entryPrice,
       updatedAt: streamed?.updatedAt ?? 0,
     };
   }
@@ -439,7 +420,7 @@ export function TradeManager({
     targetRiskPct: marketEntryMode
       ? effectiveCurrentStatus === "ALLOW" ? 0.45 : 0.25
       : btcVerdict === "CAUTION" ? Math.min(analysis.riskMultiplier, 0.5) : analysis.riskMultiplier,
-    entry: currentPrice,
+    entry: marketEntryMode ? analysis.immediateEntry.entry : currentPrice,
     stop: planStop,
     score: marketEntryMode ? analysis.immediateEntry.score : analysis.score,
     regime: analysis.regime,
@@ -471,7 +452,6 @@ export function TradeManager({
       now - currentPriceUpdatedAt <= PRICE_STALE_AFTER_MS,
   );
   const setupBlockers = [
-    entryExecutionBlocker(analysis.executionPlan, currentPrice, now, marketEntryMode),
     !instrument ? "Exchange quantity and leverage limits are unavailable. Refresh before starting a new plan." : null,
     dataMode !== "LIVE" ? "Live candle history is required; demo history cannot open a trade." : null,
     !liveQuoteFresh ? "The current Bybit quote is stale or reconnecting." : null,
@@ -490,7 +470,9 @@ export function TradeManager({
         ? "NO TRADE: this market does not pass the live trend, session and quality gates."
         : null,
     !marketEntryMode && analysis.decision === "SETUP" && !analysis.entryReady
-      ? analysis.executionPlan.reason
+      ? analysis.setupType === "CHoCH REVERSAL"
+        ? "CHoCH quality passed, but the level has not completed a confirmed retest."
+        : "Setup quality passed, but the planned pullback/entry trigger is not confirmed."
       : null,
     analysis.bias === "LONG" && currentPrice <= planStop
       ? "Price has already invalidated the long stop."
@@ -519,8 +501,6 @@ export function TradeManager({
 
   function startSetupTrade() {
     if (setupBlockers.length || (needsAcknowledgement && riskAcknowledged !== acknowledgedKey) ||
-        // eslint-disable-next-line react-hooks/purity
-        entryExecutionBlocker(analysis.executionPlan, currentPrice, Date.now(), marketEntryMode) ||
         // This function runs only on the confirmation click; recheck time at submission.
         // eslint-disable-next-line react-hooks/purity
         Date.now() - (currentPriceUpdatedAt ?? 0) > PRICE_STALE_AFTER_MS) return;
@@ -545,8 +525,7 @@ export function TradeManager({
         entryQuality: analysis.entryQuality, btcVerdict,
         overrideAccepted: needsAcknowledgement && riskAcknowledged === acknowledgedKey,
         targets: planTargets.map(target => ({...target})),
-        reasons: [...analysis.executionPlan.steps, analysis.executionPlan.cancelText,
-          ...(marketEntryMode ? analysis.immediateEntry.reasoning : analysis.reasons)],
+        reasons: marketEntryMode ? [...analysis.immediateEntry.reasoning] : [...analysis.reasons],
       },
     });
     setTrades((current) => [next, ...current]);
@@ -599,7 +578,7 @@ export function TradeManager({
     const liquidation = Number(manual.liquidation);
     const openedAt = new Date(manual.openedAt).getTime();
     const numeric = [entry, quantity, leverage, stop, tp1, tp2, tp3, tp4, tp5];
-    if (!/^[A-Z0-9]{1,24}USDT$/.test(nextSymbol)) {
+    if (!/^[A-Z0-9]{2,24}USDT$/.test(nextSymbol)) {
       setManualError("Use a valid Bybit USDT perpetual symbol, such as BTCUSDT.");
       return;
     }
@@ -696,8 +675,6 @@ export function TradeManager({
         </span>
       </div>
 
-      <p className="mt-2 text-sm text-slate-400" role="status">{tradeSync.status}</p>
-      {tradeSync.conflict && <Button variant="outline" onClick={tradeSync.loadCloud}>Back up device copy and load cloud trades</Button>}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <AlertDialog open={paperOpen} onOpenChange={setPaperOpen}>
           <AlertDialogTrigger asChild>
@@ -766,9 +743,6 @@ export function TradeManager({
           Log manual trade
         </Button>
       </div>
-
-      <div className="mt-3"><EntryInstructions plan={analysis.executionPlan} ready={!setupBlockers.length}
-        reason={setupBlockers[0]} compact/></div>
 
       {setupBlockers.length ? (
         <div className="mt-2 rounded-lg border border-amber-300/15 bg-amber-300/[0.045] px-3 py-2.5">
@@ -859,9 +833,8 @@ export function TradeManager({
               trade,
               quote.price,
               quote.updatedAt,
-              trade.symbol === symbol && trade.style === style && feedLive && dataMode === "LIVE" ? analysis : null,
+              trade.symbol === symbol && dataMode === "LIVE" ? analysis : null,
               now,
-              quote.markPrice,
             );
             const stopCanTighten =
               trade.side === "LONG"
@@ -977,7 +950,7 @@ export function TradeManager({
                         type="button"
                         size="sm"
                         onClick={() =>
-                          quoteIsFresh(quote.updatedAt) && updateTrade(trade.id, (current) =>
+                          updateTrade(trade.id, (current) =>
                             applyPartialExit(
                               current,
                               snapshot.exitLevel!,
@@ -1000,7 +973,7 @@ export function TradeManager({
                         size="sm"
                         variant="outline"
                         onClick={() =>
-                          quoteIsFresh(quote.updatedAt) && updateTrade(trade.id, (current) => ({
+                          updateTrade(trade.id, (current) => ({
                             ...current,
                             stop: snapshot.suggestedStop,
                           }))
@@ -1042,10 +1015,9 @@ export function TradeManager({
                         <AlertDialogFooter>
                           <AlertDialogCancel>Keep open</AlertDialogCancel>
                           <AlertDialogAction
-                            disabled={snapshot.stale}
                             variant="destructive"
                             onClick={() =>
-                              quoteIsFresh(quote.updatedAt) && updateTrade(trade.id, (current) =>
+                              updateTrade(trade.id, (current) =>
                                 closeTrackedTrade(
                                   current,
                                   snapshot.currentPrice,
@@ -1110,7 +1082,7 @@ export function TradeManager({
       <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-[#080d15] p-3 text-xs leading-4 text-slate-500">
         <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-300" />
         <span>
-          Advisory tracking only: buttons update this dashboard, not Bybit orders. P&amp;L excludes fees and funding. Keep this tab open for live guidance; trade records are backed up on this device and synced to your signed-in account when the account-sync status confirms success.
+          Advisory tracking only: buttons update this dashboard, not Bybit orders. P&amp;L excludes fees and funding. Keep this tab open for live guidance; trades are stored on this device.
         </span>
       </div>
 
@@ -1219,16 +1191,16 @@ export function TradeManager({
               {field("Hard stop", manual.stop, (value) =>
                 setManual((current) => ({ ...current, stop: value })),
               )}
-              {field("TP1 · exit 40%", manual.tp1, (value) =>
+              {field("TP1 · exit 20%", manual.tp1, (value) =>
                 setManual((current) => ({ ...current, tp1: value })),
               )}
-              {field("TP2 · exit 35%", manual.tp2, (value) =>
+              {field("TP2 · exit 20%", manual.tp2, (value) =>
                 setManual((current) => ({ ...current, tp2: value })),
               )}
-              {field("TP3 · exit 15%", manual.tp3, (value) =>
+              {field("TP3 · exit 20%", manual.tp3, (value) =>
                 setManual((current) => ({ ...current, tp3: value })),
               )}
-              {field("TP4 · exit 5%", manual.tp4, (value) =>
+              {field("TP4 · exit 15%", manual.tp4, (value) =>
                 setManual((current) => ({ ...current, tp4: value })),
               )}
               {field("TP5 · close remainder", manual.tp5, (value) =>

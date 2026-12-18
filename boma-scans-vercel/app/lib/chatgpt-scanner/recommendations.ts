@@ -1,8 +1,6 @@
-import { MIN_WEIGHTED_REWARD_R } from "@/app/before-telegram/_src/lib/target-policy";
-import { STYLE_CONFIG, INTERVAL_MS, STYLE_LIQUIDITY_FLOOR, type ScannerRow } from "@/app/before-telegram/_src/lib/market";
-import { buildAdaptiveLeveragePlan } from "@/app/before-telegram/_src/lib/leverage";
-import { RISK_BAND_POLICY } from "@/app/before-telegram/_src/lib/entry-policy";
-import { entryExecutionBlocker } from "@/app/before-telegram/_src/lib/entry-execution";
+import { STYLE_CONFIG, INTERVAL_MS, STYLE_LIQUIDITY_FLOOR, type ScannerRow } from "@/app/lib/chatgpt-scanner/market";
+import { buildAdaptiveLeveragePlan } from "@/app/lib/chatgpt-scanner/leverage";
+import { RISK_BAND_POLICY } from "@/app/lib/chatgpt-scanner/entry-policy";
 
 export const MEDIUM_RISK_MIN_SCORE = 70;
 export const MEDIUM_RISK_WEAK_TREND_SCORE = 78;
@@ -34,16 +32,15 @@ export function isMediumRiskTake(row: ScannerRow, live: boolean, now = Date.now(
       !row.demo &&
       row.decision === "SETUP" &&
       row.entryReady &&
-      row.executionPlan && !entryExecutionBlocker(row.executionPlan, row.price, now) &&
       row.direction !== "WAIT" &&
       row.score >= mediumRiskThreshold(row) &&
       row.entryQuality >= RISK_BAND_POLICY.mediumEntryQuality &&
       row.ratingScore >= RISK_BAND_POLICY.mediumRating &&
-      row.entryChecks.every((check) => !check.required || check.status === "PASS") &&
+      row.entryChecks.every((check) => !check.required || check.status !== "FAIL") &&
       row.riskBand !== "HIGH" &&
       row.btcRelationship.divergenceVerdict !== "REJECT" &&
-      row.rr >= MIN_WEIGHTED_REWARD_R &&
-      row.netRewardR >= MIN_WEIGHTED_REWARD_R - row.spreadCostLimitR &&
+      row.rr >= 2.5 &&
+      row.netRewardR >= 2.5 - row.spreadCostLimitR &&
       row.targetReliability >= 55 &&
       row.structuralTargets >= 2 &&
       row.executionCostR <= row.spreadCostLimitR &&

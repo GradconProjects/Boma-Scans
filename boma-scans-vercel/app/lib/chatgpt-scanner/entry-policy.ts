@@ -30,7 +30,6 @@ export function resolveEntryTiming(input: {
   invalidated: boolean;
 }) {
   if (input.invalidated) return { passed: false, path: "INVALIDATED" };
-  if (!input.notChased) return { passed: false, path: "WAIT FOR RETEST" };
   if (input.plannedTriggerPassed) return { passed: true, path: "PLANNED TRIGGER" };
   if (input.mode === "STRICT") return { passed: false, path: "WAIT FOR RETEST" };
   const strongConfirmation =

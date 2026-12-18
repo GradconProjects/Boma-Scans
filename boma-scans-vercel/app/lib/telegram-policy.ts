@@ -13,6 +13,7 @@ const ENTRY_KINDS: Array<[RegExp, string]> = [
   [/^signal:/, "Scanner confirmed entry"],
   [/^whale:signal:/, "Whale confirmed entry"],
   [/^ws2:ready:/, "Whale System 2 entry ready"],
+  [/^ws2:scanner:/, "Scanner setup analysed by Whale System 2"],
 ];
 const OWN_TRADE_KINDS: Array<[RegExp, string]> = [
   [/^exit:/, "target, stop or close on a trade you entered"],
