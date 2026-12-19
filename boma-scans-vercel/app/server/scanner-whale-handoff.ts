@@ -16,6 +16,7 @@ export type ScannerWhaleQueue = {
   analysed: Array<{ symbol: string; side: string | null; status: string }>;
   sent: number;
   errors: string[];
+  holds: string[];
 };
 
 export const SCANNER_WHALE_QUEUE_KEY = "scanner-whale-queue";
@@ -68,6 +69,7 @@ function emptyReport(requested: ScannerWhaleCandidate[] = []) {
     pending: requested.length,
     requested: requested.map(candidate => candidate.symbol),
     errors: [] as string[],
+    holds: [] as string[],
   };
 }
 
@@ -110,6 +112,7 @@ async function writeQueue(queue: ScannerWhaleQueue, deps: HandoffDeps, persist: 
     sent: queue.sent,
     pending: queue.pending.length,
     errors: queue.errors,
+    holds: queue.holds ?? [],
   })).catch(() => undefined);
 }
 
@@ -147,6 +150,7 @@ export async function enqueueScannerPairs(
     analysed: unfinished ? current?.analysed ?? [] : [],
     sent: unfinished ? current?.sent ?? 0 : 0,
     errors: unfinished ? current?.errors ?? [] : [],
+    holds: unfinished ? current?.holds ?? [] : [],
   };
   await writeQueue(queue, deps, persist);
   return queue;
@@ -170,6 +174,7 @@ export async function processScannerWhaleQueue(
     queue.analysed = [];
     queue.sent = 0;
     queue.errors = ["Dropped queued pairs that were not scanner signals."];
+    queue.holds = [];
     queue.signalOnly = true;
     await writeQueue(queue, deps, persist);
     return emptyReport();
@@ -177,6 +182,7 @@ export async function processScannerWhaleQueue(
   const settings = await deps.ws2Settings();
   const analysedNow: Ws2Rated[] = [];
   const errors: string[] = [];
+  if (!Array.isArray(queue.holds)) queue.holds = [];
 
   while (queue.pending.length && Date.now() - started < budgetMs) {
     const batch = queue.pending.splice(0, 3);
@@ -200,6 +206,15 @@ export async function processScannerWhaleQueue(
       const telegram = await deps.sendWs2Analyses(fresh, origin || queue.origin, "scanner");
       queue.sent += telegram.sent;
       errors.push(...telegram.errors);
+      const holds = telegram.holds ?? [];
+      if (holds.length) queue.holds = [...queue.holds, ...holds].slice(-20);
+      else if ((telegram.skipped ?? 0) > 0 && telegram.sent === 0 && !telegram.errors.length) {
+        for (const result of fresh) {
+          const hold = result.symbol + ": analysed, but Telegram was not sent";
+          queue.holds = [...queue.holds, hold].slice(-20);
+          console.info("[scanner-whale] not sent · %s", hold);
+        }
+      }
     }
     queue.errors = [...queue.errors, ...errors.splice(0)].slice(-20);
     await writeQueue(queue, deps, persist);
@@ -213,10 +228,48 @@ export async function processScannerWhaleQueue(
     pending: queue.pending.length,
     requested: queue.requested.map(candidate => candidate.symbol),
     errors: queue.errors,
+    holds: queue.holds,
     readings: analysedNow,
   };
-  console.info("[scanner-whale] requested=%d analysed=%d pending=%d sent=%d errors=%d", queue.requested.length, queue.analysed.length, queue.pending.length, queue.sent, queue.errors.length);
+  console.info("[scanner-whale] requested=%d analysed=%d pending=%d sent=%d errors=%d skipped=%d", queue.requested.length, queue.analysed.length, queue.pending.length, queue.sent, queue.errors.length, queue.holds.length);
+  for (const hold of queue.holds) console.info("[scanner-whale] hold · %s", hold);
   return report;
+}
+
+/** Analyse one scanner signal and push its Whale System 2 screenshot report, even if automatic delivery held it. */
+export async function sendScannerSignalToWhale(
+  candidate: ScannerWhaleCandidate,
+  origin: string,
+  deps: Partial<HandoffDeps> = {},
+) {
+  const d: HandoffDeps = { ...DEFAULT_DEPS, ...deps };
+  const settings = await d.ws2Settings();
+  let reading: Ws2Rated;
+  try { reading = await d.readWs2(candidate.symbol, settings); }
+  catch {
+    const reason = candidate.symbol + ": whale analysis failed; no report sent.";
+    console.info("[scanner-whale] button · %s", reason);
+    return { symbol: candidate.symbol, side: candidate.side, sent: 0, analysed: 0, errors: [reason], holds: [reason], reason };
+  }
+  await d.saveBoardRows([reading]).catch(() => undefined);
+  await d.logWs2([reading], settings).catch(() => undefined);
+  const telegram = await d.sendWs2Analyses([reading], origin, "scanner", undefined, { force: true });
+  const holds = telegram.holds ?? [];
+  const reason = telegram.sent
+    ? candidate.symbol + " whale report sent to Telegram."
+    : (telegram.errors[0] || holds[0] || candidate.symbol + ": whale report was not sent.");
+  console.info("[scanner-whale] button · %s · sent=%d · %s", candidate.symbol, telegram.sent, reason);
+  return {
+    symbol: candidate.symbol,
+    side: candidate.side,
+    analysed: 1,
+    sent: telegram.sent,
+    status: reading.status,
+    ws2Side: reading.side,
+    errors: telegram.errors,
+    holds,
+    reason,
+  };
 }
 
 /** Analyse the actual pairs found by the scanner, without running another scanner universe. */

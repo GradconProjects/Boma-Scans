@@ -139,10 +139,11 @@ test("Telegram keyboard offers every minimum, All ratings, and separate plan cho
   assert.ok(data.includes("rplan:pullback"));
   assert.ok(data.includes("rplan:market"));
   assert.match(filter.ratingFilterSummary({ rating: 7, plan: "either" }), /minimum 7\/10/);
-  assert.match(filter.ratingFilterSummary({ rating: "ALL", plan: "either" }), /every completed whale analysis/);
+  assert.match(filter.ratingFilterSummary({ rating: "ALL", plan: "either" }), /regardless of calibrated rating/);
+  assert.equal(filter.shouldDeliverRatedReport(reading({ side: null }), "scanner", { rating: 7, plan: "either" }), true);
 });
 
-test("default 7/10 delivery keeps a report when one plan meets the minimum and skips when neither does", async () => {
+test("scanner Telegram delivery sends analysed reports even when the saved minimum is 7/10", async () => {
   const events = [];
   const kept = reading();
   const dropped = reading({
@@ -167,14 +168,16 @@ test("default 7/10 delivery keeps a report when one plan meets the minimum and s
       return { sent: batch.length, errors: [], filtered: 0 };
     },
   });
-  assert.equal(result.sent, 1);
-  assert.equal(result.skipped, 2);
-  assert.equal(events[0].symbol, "SOLUSDT");
+  assert.equal(result.sent, 3);
+  assert.equal(result.skipped, 0);
+  assert.deepEqual(events.map(event => event.symbol), ["SOLUSDT", "WIFUSDT", "BTCUSDT"]);
   const text = events[0].lines.join("\n");
   assert.match(text, /📍 PULLBACK ENTRY/);
   assert.match(text, /📍 MARKET ENTRY/);
   assert.match(text, /Calibrated rating \(pullback\): 8\/10 · meets minimum 7\/10/);
   assert.match(text, /Calibrated rating \(market\): 5\/10 · below minimum 7\/10 · not treated as passing/);
+  assert.match(events[1].lines.join("\n"), /WIF · WIFUSDT/);
+  assert.match(events[2].lines.join("\n"), /BTC · BTCUSDT/);
   assert.match(text, /🚩 FLAGS · INFORMATION ONLY, NOTHING IS BLOCKED/);
   assert.doesNotMatch(text, /WAIT FOR|MISSING DATA|Open in app|Whale analysis report/);
 });
@@ -255,6 +258,46 @@ test("the same scanner pair is not resent during the 12 hour cooldown", async ()
   assert.equal(first.sent, 1);
   assert.equal(second.sent, 0);
   assert.equal(events.length, 1);
+  assert.match(second.holds[0], /12-hour same-pair cooldown/);
+  const forced = await delivery.sendWs2Analyses([reading({ at: 3 })], "https://example.com", "scanner", deps, { force: true });
+  assert.equal(forced.sent, 1);
+  assert.equal(events.length, 2);
+  assert.match(events[1].key, /^ws2:analysis:button:SOLUSDT:/);
+});
+
+test("a saved 7/10 minimum does not hold back scanner or button whale reports", async () => {
+  const events = [];
+  const below = reading({
+    calibration: { ...reading().calibration, ratings: { LONG: { pullback: { rating: 6 }, market: { rating: 4 } }, SHORT: { pullback: null, market: null } } },
+  });
+  const deps = {
+    telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: 10, plan: "either" }),
+    loadCooldown: async () => ({}),
+    saveCooldown: async () => {},
+    ws2RatedLines: item => [item.symbol, "📍 PULLBACK ENTRY", "📍 MARKET ENTRY"],
+    deliverEvents: async (_config, batch) => { events.push(...batch); return { sent: batch.length, errors: [], filtered: 0 }; },
+  };
+  const automatic = await delivery.sendWs2Analyses([below], "https://example.com", "scanner", deps);
+  assert.equal(automatic.sent, 1);
+  const forced = await delivery.sendWs2Analyses([below], "https://example.com", "scanner", deps, { force: true });
+  assert.equal(forced.sent, 1);
+  assert.equal(events.length, 2);
+  assert.match(events[0].lines.join("\n"), /PULLBACK ENTRY/);
+});
+
+test("an already claimed delivery key is reported instead of looking like a silent miss", async () => {
+  const result = await delivery.sendWs2Analyses([reading()], "https://example.com", "scanner", {
+    telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
+    loadCooldown: async () => ({}),
+    saveCooldown: async () => {},
+    ws2RatedLines: item => [item.symbol],
+    deliverEvents: async () => ({ sent: 0, errors: [], filtered: 0, duplicates: ["SOLUSDT"] }),
+  });
+  assert.equal(result.sent, 0);
+  assert.equal(result.errors.length, 0);
+  assert.match(result.holds[0], /delivery key was already claimed/);
 });
 
 

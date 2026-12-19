@@ -471,7 +471,7 @@ export default function Home() {
     setWhaleHandoffStatus("Handing " + candidates.length + " scanner signals to Whale System 2...");
     const show = (result: WhaleHandoffResult, complete = false) => {
       setWhaleHandoffStatus("Whale analysed " + result.analysed + "/" + candidates.length + " | Telegram sent " + result.sent + " | Still queued " + result.pending +
-        (complete ? " | Complete" : " | In progress") + (result.errors.length ? " | " + [...new Set(result.errors)].slice(0, 6).join(" ") : ""));
+        (complete ? " | Complete" : " | In progress") + (result.holds.length ? " | Not sent: " + [...new Set(result.holds)].slice(0, 6).join(" ") : "") + (result.errors.length ? " | " + [...new Set(result.errors)].slice(0, 6).join(" ") : ""));
     };
     try {
       const result = await submitScannerPairs(candidates, fetch, { onProgress: show, isCurrent: () => whaleRunRef.current === runId });
@@ -1674,7 +1674,7 @@ export default function Home() {
         </section>
         <section className="mb-4 rounded-2xl border border-fuchsia-300/20 bg-fuchsia-300/[0.04] p-3">
           <RatingFilterButtons filter={ratingFilter} onChange={next => void saveRatingFilter(next)} />
-          <p className="mt-2 text-xs text-slate-500">Visible without opening Market opportunities. Default minimum is 7/10. Pullback and market are judged separately. Unrated rows stay hidden until you choose All ratings.</p>
+          <p className="mt-2 text-xs text-slate-500">Viewing filter only. Default minimum is 7/10. Pullback and market are judged separately. Unrated rows stay hidden until you choose All ratings. Scanner whale reports still go to Telegram regardless of this rating.</p>
         </section>
         <Collapsible
           id="opportunities"

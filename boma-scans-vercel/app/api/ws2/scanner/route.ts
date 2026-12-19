@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerUser } from "@/app/server/owner-auth";
-import { drainScannerWhaleQueue, enqueueScannerPairs, parseScannerWhaleCandidates, processScannerWhaleQueue, readScannerWhaleQueue } from "@/app/server/scanner-whale-handoff";
+import { drainScannerWhaleQueue, enqueueScannerPairs, parseScannerWhaleCandidates, processScannerWhaleQueue, readScannerWhaleQueue, sendScannerSignalToWhale } from "@/app/server/scanner-whale-handoff";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -14,8 +14,8 @@ function originAllowed(request: NextRequest) {
 export async function GET() {
   if (!(await getOwnerUser())) return reply({ error: "Sign in at /login." }, 401);
   const queue = await readScannerWhaleQueue();
-  if (!queue) return reply({ analysed: [], approved: 0, excluded: 0, sent: 0, pending: 0, requested: [], errors: [] });
-  return reply({ analysed: queue.analysed, approved: queue.analysed.length, excluded: 0, sent: queue.sent, pending: queue.pending.length, requested: queue.requested.map(candidate => candidate.symbol), errors: queue.errors });
+  if (!queue) return reply({ analysed: [], approved: 0, excluded: 0, sent: 0, pending: 0, requested: [], errors: [], holds: [] });
+  return reply({ analysed: queue.analysed, approved: queue.analysed.length, excluded: 0, sent: queue.sent, pending: queue.pending.length, requested: queue.requested.map(candidate => candidate.symbol), errors: queue.errors, holds: queue.holds ?? [] });
 }
 
 export async function POST(request: NextRequest) {
@@ -31,6 +31,10 @@ export async function POST(request: NextRequest) {
     if (body.signalsOnly !== true) return reply({ error: "Old scanner pages cannot queue pairs. Reload the app so only scanner signals are handed off.", sent: 0, pending: 0, analysed: [], requested: [] }, 409);
     const candidates = parseScannerWhaleCandidates(body?.candidates);
     if (!candidates) return reply({ error: "Supply the scanner signals and directions." }, 400);
+    if (action === "send") {
+      if (candidates.length !== 1) return reply({ error: "Send one scanner signal at a time.", sent: 0 }, 400);
+      return reply(await sendScannerSignalToWhale(candidates[0], request.nextUrl.origin));
+    }
     await enqueueScannerPairs(candidates, request.nextUrl.origin, { source: "browser" });
     return reply(await processScannerWhaleQueue(request.nextUrl.origin));
   } catch { return reply({ error: "Whale hand-off failed. No Telegram delivery was confirmed." }, 502); }

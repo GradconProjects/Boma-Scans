@@ -497,6 +497,16 @@ test("browser hand-off queues every discovered pair in one request and keeps pro
   assert.equal(result.analysed, 13); assert.equal(result.sent, 13); assert.equal(result.pending, 0);
   const rejected = await browserHandoff.submitScannerPairs([pairs[0]], async () => Response.json({ error: "Sign in" }, { status: 401 }));
   assert.equal(rejected.sent, 0); assert.match(rejected.errors[0], /Sign in/);
+  const button = await browserHandoff.sendSignalToWhale({ symbol: "SOLUSDT", side: "LONG" }, async (url, options) => {
+    assert.equal(url, "/api/ws2/scanner");
+    const body = JSON.parse(options.body);
+    assert.equal(body.action, "send");
+    assert.equal(body.signalsOnly, true);
+    assert.deepEqual(body.candidates, [{ symbol: "SOLUSDT", side: "LONG" }]);
+    return Response.json({ sent: 0, analysed: 1, errors: [], holds: ["SOLUSDT: 12-hour same-pair cooldown is active"], reason: "SOLUSDT: 12-hour same-pair cooldown is active" });
+  });
+  assert.equal(button.sent, 0);
+  assert.match(button.reason, /cooldown/);
 });
 
 test("scanner-discovered symbols populate the whale board and every completed analysis is delivered", async () => {
@@ -536,6 +546,7 @@ function scannerRoute(owner, run) {
       processScannerWhaleQueue: run,
       drainScannerWhaleQueue: run,
       readScannerWhaleQueue: async () => null,
+      sendScannerSignalToWhale: async candidate => ({ symbol: candidate.symbol, side: candidate.side, sent: 1, analysed: 1, errors: [], holds: [], reason: candidate.symbol + " whale report sent to Telegram." }),
     };
     throw new Error("Unexpected route dependency: " + id);
   };
@@ -558,6 +569,10 @@ test("scanner hand-off route requires owner authentication, same origin and vali
   assert.equal(response.status, 200); assert.equal((await response.json()).sent, 1); assert.equal(runs, 1);
   const unmarked = await route.POST(request("https://example.com", pairs, false));
   assert.equal(unmarked.status, 409);
+  assert.equal(runs, 1);
+  const button = await route.POST({ headers: new Headers({ origin: "https://example.com" }), nextUrl: new URL("https://example.com/api/ws2/scanner"), text: async () => JSON.stringify({ action: "send", signalsOnly: true, candidates: pairs }) });
+  assert.equal(button.status, 200);
+  assert.equal((await button.json()).sent, 1);
   assert.equal(runs, 1);
 });
 
@@ -691,6 +706,10 @@ test("scanner page renders the calibrated rating filter outside the collapsed op
   const collapsedAt = page.indexOf('id="opportunities"');
   assert.ok(filterAt > 0 && collapsedAt > filterAt);
   assert.match(page, /scannerPairsForWhales\(rows, Math\.max\(0, Number\(accountEquity\) \|\| 0\), live\)/);
+  assert.match(page, /Not sent:/);
+  const card = readFileSync(path.resolve(ROOT, "app/components/chatgpt-scanner/signal-center.tsx"), "utf8");
+  assert.match(card, /Send to whale/);
+  assert.match(card, /Whale report not sent:/);
 });
 
 test("ws2 cron source does not send universe analyses to Telegram", () => {
@@ -795,7 +814,47 @@ test("a later server scan does not drop scanner signals the browser already queu
   assert.deepEqual(merged.pending.map(pair => pair.symbol).sort(), ["1000PEPEUSDT", "SOLUSDT"]);
 });
 
-test("whale status WAIT still sends the screenshot report when the rating meets the minimum", async () => {
+test("automatic scanner hand-off records why Telegram held an analysed report", async () => {
+  const records = new Map();
+  const result = await scannerHandoff.handoffScannerPairs([{ symbol: "SOLUSDT", side: "LONG" }], "https://example.com", {
+    ws2Settings: async () => ({}),
+    readOwnerRecord: async key => records.get(key) ?? null,
+    writeOwnerRecord: async (key, value) => { records.set(key, value); },
+    readWs2: async symbol => makeWs2({ symbol, status: "WAIT", side: "LONG" }),
+    saveBoardRows: async () => {},
+    logWs2: async () => {},
+    sendWs2Analyses: async () => ({ sent: 0, errors: [], filtered: 1, skipped: 1, holds: ["SOLUSDT: 12-hour same-pair cooldown is active"] }),
+  });
+  assert.equal(result.analysed.length, 1);
+  assert.equal(result.sent, 0);
+  assert.equal(result.errors.length, 0);
+  assert.match(result.holds[0], /SOLUSDT/);
+  assert.match(result.holds[0], /cooldown/);
+  const last = JSON.parse(records.get(scannerHandoff.SCANNER_WHALE_LAST_RUN_KEY));
+  assert.match(last.holds[0], /SOLUSDT/);
+});
+
+test("Send to whale analyses one scanner signal and force-sends the screenshot report", async () => {
+  const analysed = [];
+  const sends = [];
+  const result = await scannerHandoff.sendScannerSignalToWhale({ symbol: "1000PEPEUSDT", side: "LONG" }, "https://example.com", {
+    ws2Settings: async () => ({}),
+    readWs2: async symbol => { analysed.push(symbol); return makeWs2({ symbol, coin: "1000PEPE", status: "WAIT", side: null }); },
+    saveBoardRows: async () => {},
+    logWs2: async () => {},
+    sendWs2Analyses: async (results, _origin, source, _deps, options) => {
+      sends.push({ symbol: results[0].symbol, source, force: options?.force === true, status: results[0].status });
+      return { sent: 1, errors: [], filtered: 0, holds: [] };
+    },
+  });
+  assert.deepEqual(analysed, ["1000PEPEUSDT"]);
+  assert.equal(sends[0].force, true);
+  assert.equal(sends[0].status, "WAIT");
+  assert.equal(result.sent, 1);
+  assert.match(result.reason, /sent to Telegram/);
+});
+
+test("whale status WAIT still sends the screenshot report regardless of the saved rating minimum", async () => {
   const events = [];
   const result = await whaleDelivery.sendWs2Analyses([makeWs2({ status: "WAIT", calibration: { ...makeWs2().calibration, ratings: { LONG: { pullback: { rating: 8 }, market: { rating: 8 } }, SHORT: { pullback: { rating: 8 }, market: { rating: 8 } } } } })], "https://example.com", "scanner", {
     telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
