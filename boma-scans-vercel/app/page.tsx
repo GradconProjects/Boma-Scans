@@ -1,4 +1,5 @@
 "use client";
+import { scannerPairsForWhales, submitScannerPairs, type WhaleHandoffResult } from "@/app/lib/chatgpt-scanner/whale-handoff";
 import { melbourneStamp } from "@/app/lib/chatgpt-scanner/melbourne-time";
 
 
@@ -321,6 +322,9 @@ export default function Home() {
   const [feedStatus, setFeedStatus] = useState<FeedStatus>("CONNECTING");
   const [latency, setLatency] = useState<number | null>(null);
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
+  const [whaleHandoffStatus, setWhaleHandoffStatus] = useState("");
+  const [whaleHandoffBusy, setWhaleHandoffBusy] = useState(false);
+  const whaleRunRef = useRef<number | null>(null);
   const [scannerRows, setScannerRows] = useState<ScannerRow[]>([]);
   const [scannerMode, setScannerMode] = useState<ScannerMode>("LIVE");
   const [scannerRunning, setScannerRunning] = useState(false);
@@ -438,6 +442,27 @@ export default function Home() {
     [],
   );
 
+  const startWhaleHandoff = useCallback(async (rows: ScannerRow[], runId: number) => {
+    if (whaleRunRef.current === runId) return;
+    const candidates = scannerPairsForWhales(rows);
+    if (!candidates.length) { setWhaleHandoffStatus("No live scanned pairs available for Whale System 2."); return; }
+    whaleRunRef.current = runId;
+    setWhaleHandoffBusy(true);
+    setWhaleHandoffStatus("Handing " + candidates.length + " scanned pairs to Whale System 2...");
+    const show = (result: WhaleHandoffResult, complete = false) => {
+      if (scanRunId.current !== runId) return;
+      setWhaleHandoffStatus("Whale analysed " + result.analysed + "/" + candidates.length + " | Telegram sent " + result.sent + " | Reports not sent " + result.excluded +
+        (complete ? " | Complete" : " | In progress") + (result.errors.length ? " | " + [...new Set(result.errors)].slice(0, 6).join(" ") : ""));
+    };
+    try {
+      const result = await submitScannerPairs(candidates, fetch, { onProgress: show, isCurrent: () => scanRunId.current === runId });
+      show(result, true);
+    } catch { if (scanRunId.current === runId) setWhaleHandoffStatus("Whale hand-off failed. Use Analyse scanned pairs to retry."); }
+    finally {
+      if (whaleRunRef.current === runId) { whaleRunRef.current = null; setWhaleHandoffBusy(false); }
+    }
+  }, []);
+
   const runScan = useCallback(async () => {
     scanController.current?.abort();
     const controller = new AbortController();
@@ -544,6 +569,7 @@ export default function Home() {
       setScannerMode("LIVE");
       setLastScan(Date.now());
       setScanProgress(100);
+      void startWhaleHandoff(usable, requestId);
       return usable;
     } catch (error) {
       if (controller.signal.aborted || requestId !== scanRunId.current) {
@@ -563,7 +589,7 @@ export default function Home() {
         setScannerRunning(false);
       }
     }
-  }, [scanLiquidityFloor, style, flexibility, takerFeePct, slippagePct]);
+  }, [scanLiquidityFloor, style, flexibility, takerFeePct, slippagePct, startWhaleHandoff]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void runScan(), 0);
@@ -1620,6 +1646,11 @@ export default function Home() {
         <SignalCenter alerts={signalAlerts} tab={signalTab} onTabChange={setSignalTab}
           now={scannerNow} scanning={scannerRunning} live={scannerLive}
           onReview={reviewSignal} onPaper={row => requestTrade(row, "PAPER")}/>
+        <section className="mb-4 rounded-xl border border-cyan-300/20 bg-cyan-300/[0.05] p-3">
+          <p role="status" className="text-sm text-cyan-100">{whaleHandoffStatus || "Whale hand-off starts automatically when a live scan completes."}</p>
+          <Button type="button" size="sm" className="mt-2" disabled={scannerRunning || whaleHandoffBusy || scannerMode !== "LIVE" || !scannerRows.length}
+            onClick={() => void startWhaleHandoff(scannerRows, scanRunId.current)}>{whaleHandoffBusy ? "Whale analysis in progress..." : "Analyse scanned pairs with whales"}</Button>
+        </section>
         <Collapsible
           id="opportunities"
           open={opportunitiesOpen}
@@ -1739,7 +1770,6 @@ export default function Home() {
               {scannerRunning ? (
                 <Progress value={scanProgress} className="h-1.5 bg-slate-800" />
               ) : null}
-              {signalAlerts.whaleHandoffStatus && <p role="status" className="rounded-xl border border-cyan-300/15 bg-cyan-300/[0.05] px-3 py-2 text-xs text-cyan-100">{signalAlerts.whaleHandoffStatus}</p>}
               {scanError ? (
                 <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2 text-xs text-amber-200">
                   Live scan is unavailable. No TAKE label is issued from stale data.

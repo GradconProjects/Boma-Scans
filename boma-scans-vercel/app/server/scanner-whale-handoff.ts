@@ -1,3 +1,4 @@
+import { writeOwnerRecord } from "@/app/server/telegram-delivery";
 import { readWs2, saveBoardRows, logWs2, ws2Settings } from "@/app/server/ws2/store";
 import { sendWs2Analyses } from "@/app/server/ws2-telegram";
 
@@ -19,7 +20,7 @@ export function parseScannerWhaleCandidates(value: unknown): ScannerWhaleCandida
 export async function handoffScannerPairs(
   candidates: ScannerWhaleCandidate[],
   origin: string,
-  deps = { readWs2, saveBoardRows, logWs2, ws2Settings, sendWs2Analyses },
+  deps = { readWs2, saveBoardRows, logWs2, ws2Settings, sendWs2Analyses, writeOwnerRecord },
 ) {
   const settings = await deps.ws2Settings();
   const results: Awaited<ReturnType<typeof readWs2>>[] = [];
@@ -36,13 +37,16 @@ export async function handoffScannerPairs(
   }));
   await deps.saveBoardRows(results).catch(() => errors.push("Whale board could not be saved."));
   await deps.logWs2(results, settings).catch(() => errors.push("Whale log could not be saved."));
-  const approved = results.filter(result => result.status === "ENTRY READY" && candidates.some(candidate => candidate.symbol === result.symbol && candidate.side === result.side));
-  const telegram = await deps.sendWs2Analyses(approved, origin, "scanner");
-  return {
+  const reports = results;
+  const telegram = await deps.sendWs2Analyses(reports, origin, "scanner");
+  const report = {
     analysed: results.map(result => ({ symbol: result.symbol, side: result.side, status: result.status })),
-    approved: approved.length,
-    excluded: results.length - approved.length,
+    approved: reports.length,
+    excluded: results.length - reports.length,
     sent: telegram.sent,
     errors: [...errors, ...telegram.errors],
   };
+  if (deps.writeOwnerRecord) await deps.writeOwnerRecord("scanner-whale-last-run", JSON.stringify({ at: Date.now(), requested: candidates.map(candidate => candidate.symbol), ...report })).catch(() => undefined);
+  console.info("[scanner-whale] requested=%d analysed=%d sent=%d excluded=%d errors=%d", candidates.length, results.length, report.sent, report.excluded, report.errors.length);
+  return report;
 }

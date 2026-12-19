@@ -297,7 +297,7 @@ export async function runWs2ScannerPipeline(
 
     const assessment = assessWs2ForSignal(signal, ws2, ws2Error);
     const event = buildWs2ScannerEvent(signal, ws2, options.origin, now, ws2Error, cooldownMs);
-    if (assessment.verdict === "AGREES_READY") events.push(event);
+    if (ws2) events.push(event);
     analysed.push({
       symbol: signal.symbol,
       side: signal.side,
@@ -329,7 +329,7 @@ export async function runWs2ScannerPipeline(
       if (sent > 0) {
         const nextCooldowns = recordCooldowns(
           cooldowns,
-          due.filter((s) => analysed.some((a) => a.symbol === s.symbol && a.side === s.side && a.ws2Verdict === "AGREES_READY")).map((s) => ({ symbol: s.symbol, side: s.side })),
+          due.filter((s) => events.some((event) => event.symbol === s.symbol)).map((s) => ({ symbol: s.symbol, side: s.side })),
           now,
           cooldownMs,
         );

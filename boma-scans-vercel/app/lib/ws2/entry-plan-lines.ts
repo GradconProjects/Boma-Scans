@@ -10,7 +10,7 @@ export function ws2EntryPlanLines(reading: Ws2Rated, side: Side | null = reading
     lines.push("", label + " (" + side + ")");
     lines.push(kind === "pullback"
       ? "Wait for price to enter this zone. Cancel if the stop trades first."
-      : "Recalculated from the current price, with its own stop and targets. ENTRY READY only.");
+      : "Recalculated from the current price, with its own stop and targets. Follow the analysis verdict; levels alone do not authorise entry.");
     if (!plan) { lines.push("No supported plan available. Do not substitute the other entry's levels."); return; }
     lines.push("Entry: " + fmt(plan.entryLow) + " - " + fmt(plan.entryHigh));
     lines.push("Stop: " + fmt(plan.stop) + " (" + (Math.abs(plan.entry - plan.stop) / plan.entry * 100).toFixed(2) + "%)");
@@ -27,6 +27,6 @@ export function ws2EntryPlanLines(reading: Ws2Rated, side: Side | null = reading
     lines.push("Estimated liquidation: " + fmt(size.estLiquidation) + (size.liquidationSafe ? "" : " | WARNING: too close to stop; lower leverage."));
   }
   add("PULLBACK ENTRY", plans?.pullback, "pullback");
-  add("MARKET ENTRY NOW", plans?.market, "market");
+  add(reading.status === "ENTRY READY" ? "MARKET ENTRY NOW" : "MARKET ENTRY PLAN - " + reading.status, plans?.market, "market");
   return lines;
 }

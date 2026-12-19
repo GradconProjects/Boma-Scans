@@ -9,7 +9,7 @@ export const maxDuration = 60;
 /**
  * Whale System 2 shadow scan, every 15 minutes. Each run reads the watchlist plus the next slice of the most-traded
  * Bybit pairs (the whole universe is covered about once an hour), updates the market board, logs changed signals,
- * scores old ones, and sends only ENTRY READY analyses when Telegram alerts are enabled.
+ * scores old ones, and sends every completed analysis when Telegram alerts are enabled.
  */
 export async function GET(request: NextRequest) {
   if (!(await cronAuthorized(request))) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
