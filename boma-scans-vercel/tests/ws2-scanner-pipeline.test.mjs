@@ -527,6 +527,43 @@ test("automatic hand-off includes every successfully scanned pair, including wat
   assert.ok(sent.some(reading => reading.status === "WATCHING"));
 });
 
+test("a later scan keeps earlier pending pairs queued without duplicating symbols", async () => {
+  const records = new Map();
+  const deps = {
+    ws2Settings: async () => ({}),
+    readWs2: async symbol => makeWs2({ symbol, status: "WATCHING" }),
+    saveBoardRows: async () => {},
+    logWs2: async () => {},
+    sendWs2Analyses: async results => ({ sent: results.length, errors: [], filtered: 0 }),
+    readOwnerRecord: async key => records.get(key) ?? null,
+    writeOwnerRecord: async (key, value) => { records.set(key, value); },
+  };
+  const firstScan = [
+    { symbol: "AAAUSDT", side: "LONG" },
+    { symbol: "BBBUSDT", side: "SHORT" },
+    { symbol: "CCCUSDT", side: "LONG" },
+    { symbol: "DDDUSDT", side: "SHORT" },
+  ];
+  await scannerHandoff.enqueueScannerPairs(firstScan, "https://example.com", { persist: true, source: "browser" }, deps);
+  const partial = await scannerHandoff.processScannerWhaleQueue("https://example.com", { budgetMs: 0, persist: true, send: true }, deps);
+  assert.equal(partial.pending, 4);
+  const savedAfterFirst = JSON.parse(records.get(scannerHandoff.SCANNER_WHALE_QUEUE_KEY));
+  savedAfterFirst.pending = firstScan.slice(2);
+  savedAfterFirst.analysed = firstScan.slice(0, 2).map(pair => ({ symbol: pair.symbol, side: pair.side, status: "WATCHING" }));
+  records.set(scannerHandoff.SCANNER_WHALE_QUEUE_KEY, JSON.stringify(savedAfterFirst));
+
+  const laterScan = [
+    { symbol: "CCCUSDT", side: "SHORT" },
+    { symbol: "EEEUSDT", side: "LONG" },
+  ];
+  const merged = await scannerHandoff.enqueueScannerPairs(laterScan, "https://example.com", { persist: true, source: "server" }, deps);
+  assert.deepEqual(merged.pending.map(pair => pair.symbol), ["CCCUSDT", "DDDUSDT", "EEEUSDT"]);
+  assert.equal(merged.pending.find(pair => pair.symbol === "CCCUSDT").side, "SHORT");
+  assert.equal(merged.pending.filter(pair => pair.symbol === "CCCUSDT").length, 1);
+  const stored = JSON.parse(records.get(scannerHandoff.SCANNER_WHALE_QUEUE_KEY));
+  assert.deepEqual(stored.pending.map(pair => pair.symbol), ["CCCUSDT", "DDDUSDT", "EEEUSDT"]);
+});
+
 test("queued scanner pairs continue on the server after the browser stops, and dry runs neither persist nor send", async () => {
   const records = new Map();
   const analysed = [];

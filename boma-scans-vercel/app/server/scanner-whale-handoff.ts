@@ -87,6 +87,13 @@ async function writeQueue(queue: ScannerWhaleQueue, deps: HandoffDeps, persist: 
   })).catch(() => undefined);
 }
 
+function mergeCandidates(existing: ScannerWhaleCandidate[], incoming: ScannerWhaleCandidate[]) {
+  const merged = new Map<string, ScannerWhaleCandidate>();
+  for (const candidate of existing) merged.set(candidate.symbol, candidate);
+  for (const candidate of incoming) merged.set(candidate.symbol, candidate);
+  return [...merged.values()];
+}
+
 export async function enqueueScannerPairs(
   candidates: ScannerWhaleCandidate[],
   origin: string,
@@ -94,15 +101,18 @@ export async function enqueueScannerPairs(
   deps: HandoffDeps = DEFAULT_DEPS,
 ): Promise<ScannerWhaleQueue> {
   const persist = options.persist !== false;
+  const previous = persist ? await readScannerWhaleQueue(deps) : null;
+  const pending = mergeCandidates(previous?.pending ?? [], candidates);
+  const requested = mergeCandidates(previous?.requested ?? previous?.pending ?? [], candidates);
   const queue: ScannerWhaleQueue = {
     at: Date.now(),
     source: options.source ?? "scanner",
     origin,
-    requested: candidates,
-    pending: [...candidates],
-    analysed: [],
-    sent: 0,
-    errors: [],
+    requested,
+    pending,
+    analysed: previous?.analysed ?? [],
+    sent: previous?.sent ?? 0,
+    errors: previous?.errors ?? [],
   };
   await writeQueue(queue, deps, persist);
   return queue;
