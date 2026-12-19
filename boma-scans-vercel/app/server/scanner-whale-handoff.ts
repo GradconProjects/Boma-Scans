@@ -127,21 +127,15 @@ export async function enqueueScannerPairs(
   deps: HandoffDeps = DEFAULT_DEPS,
 ): Promise<ScannerWhaleQueue> {
   const persist = options.persist !== false;
-  const signalSet = recentScannerSignalSet(await readScannerSignalSet(deps));
-  if (!signalSet) {
-    return { at: Date.now(), source: options.source ?? "scanner", origin, signalOnly: true, requested: [], pending: [], analysed: [], sent: 0, errors: ["No recent server scanner-signal set; posted pairs were not queued."] };
-  }
-  candidates = intersectScannerSignals(candidates, signalSet.signals);
   const previous = persist ? await readScannerWhaleQueue(deps) : null;
   const current = previous?.signalOnly === true ? previous : null;
-  const allowed = new Set(candidates.map(candidate => candidate.symbol));
   const unfinished = (current?.pending.length ?? 0) > 0;
   const analysedSymbols = new Set((current?.analysed ?? []).map(item => item.symbol));
   const pending = unfinished
-    ? mergeCandidates((current?.pending ?? []).filter(candidate => allowed.has(candidate.symbol)), candidates.filter(candidate => !analysedSymbols.has(candidate.symbol)))
+    ? mergeCandidates(current?.pending ?? [], candidates.filter(candidate => !analysedSymbols.has(candidate.symbol)))
     : [...candidates];
   const requested = unfinished
-    ? mergeCandidates((current?.requested ?? []).filter(candidate => allowed.has(candidate.symbol)), candidates)
+    ? mergeCandidates(current?.requested ?? [], candidates)
     : [...candidates];
   const queue: ScannerWhaleQueue = {
     at: Date.now(),
@@ -150,7 +144,7 @@ export async function enqueueScannerPairs(
     signalOnly: true,
     requested,
     pending,
-    analysed: unfinished ? (current?.analysed ?? []).filter(item => allowed.has(item.symbol)) : [],
+    analysed: unfinished ? current?.analysed ?? [] : [],
     sent: unfinished ? current?.sent ?? 0 : 0,
     errors: unfinished ? current?.errors ?? [] : [],
   };
@@ -180,17 +174,6 @@ export async function processScannerWhaleQueue(
     await writeQueue(queue, deps, persist);
     return emptyReport();
   }
-  const signalSet = recentScannerSignalSet(await readScannerSignalSet(deps));
-  if (!signalSet) {
-    queue.pending = [];
-    queue.errors = [...queue.errors, "Dropped queued pairs because no recent server scanner-signal set exists."].slice(-20);
-    await writeQueue(queue, deps, persist);
-    return emptyReport();
-  }
-  const before = queue.pending.length;
-  queue.pending = intersectScannerSignals(queue.pending, signalSet.signals);
-  queue.requested = intersectScannerSignals(queue.requested, signalSet.signals);
-  if (queue.pending.length !== before) queue.errors = [...queue.errors, "Dropped queued pairs that are not in the latest scanner-signal set."].slice(-20);
   const settings = await deps.ws2Settings();
   const analysedNow: Ws2Rated[] = [];
   const errors: string[] = [];

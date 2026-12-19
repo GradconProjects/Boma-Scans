@@ -26,7 +26,7 @@ import {
 import { logWs2, readWs2, saveBoardRows, ws2Settings } from "@/app/server/ws2/store";
 import type { Ws2Settings } from "@/app/server/ws2/gather";
 import { sendWs2Analyses } from "@/app/server/ws2-telegram";
-import { enqueueScannerPairs, processScannerWhaleQueue, scannerSignalsFromRows, writeScannerSignalSet, type ScannerWhaleCandidate } from "@/app/server/scanner-whale-handoff";
+import { enqueueScannerPairs, processScannerWhaleQueue, scannerSignalsFromRows, type ScannerWhaleCandidate } from "@/app/server/scanner-whale-handoff";
 
 export type PipelineSignalReport = {
   symbol: string;
@@ -193,29 +193,6 @@ function reportLines(reading: Ws2Rated): string[] {
   }
 }
 
-/** Run the server scanner and persist the recorded signal set. Used when a browser posts before any recent server scan. */
-export async function refreshServerScannerSignals(
-  options: { style?: TradingStyle; flexibility?: FlexibilityMode; now?: number; budgetMs?: number } = {},
-  deps: Partial<PipelineDeps> = {},
-) {
-  const d: PipelineDeps = { ...DEFAULT_DEPS, ...deps };
-  const now = options.now ?? Date.now();
-  const settings = await d.loadWs2Settings();
-  const scan = await d.scanSignals({
-    style: options.style ?? "DAY",
-    flexibility: options.flexibility ?? "STRICT",
-    equity: settings.equity,
-    maxPairs: 200,
-    maxSignals: 400,
-    now,
-    deadlineMs: Date.now() + (options.budgetMs ?? 30_000),
-  });
-  const signals = scannerSignalsFromRows(scan.signals, settings.equity, true, now);
-  const at = Date.now();
-  await writeScannerSignalSet(signals, at, { writeOwnerRecord: d.writeRecord });
-  return { at, signals, errors: scan.errors };
-}
-
 const DEFAULT_DEPS: PipelineDeps = {
   scanSignals: defaultScanSignals,
   analyseWithWs2: (symbol, settings, now) => readWs2(symbol, settings, now),
@@ -274,7 +251,6 @@ export async function runWs2ScannerPipeline(
   });
 
   const candidates: ScannerWhaleCandidate[] = scannerSignalsFromRows(scan.signals, settings.equity, true, now);
-  if (!dryRun) await writeScannerSignalSet(candidates, Date.now(), { writeOwnerRecord: d.writeRecord });
   const errors = [...scan.errors];
   const analysed: PipelineSignalReport[] = [];
   let sent = 0;
