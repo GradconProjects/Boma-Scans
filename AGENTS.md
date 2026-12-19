@@ -1,0 +1,19 @@
+# Boma Scans: instructions for coding tools
+
+The shared source of truth is https://github.com/GradconProjects/Boma-Scans. The Next.js application is in boma-scans-vercel/.
+
+## Editing and delivery
+
+Claude Code, Codex and other coding environments, including any Grok-based agent, must use their own authorised GitHub connection with Contents read/write and Pull requests read/write access to this repository. This document does not grant credentials or permissions. A chat interface with read-only GitHub access cannot push code.
+
+Start new work from current main. If a task depends on an unmerged pull request, explicitly name that dependency and use a separate feature branch. Read existing changes before editing. Do not overwrite another tool's uncommitted work, force-push, or rewrite existing commits. Push commits to a feature branch and open a pull request. Do not use ZIPs or patches for routine handovers when direct GitHub writing is available. Merge or deploy only when the user authorises it.
+
+## Validation
+
+From boma-scans-vercel run npm ci, npm run typecheck and npm test. Use fileURLToPath for filesystem paths derived from import.meta.url so tests work on Windows and Linux. Report exact results and any checks not completed.
+
+## Signals and secrets
+
+Never expose or commit tokens, passwords, cron keys, chat IDs or environment files. Do not change secrets or account permissions without explicit authorisation. Keep dry runs free of Telegram sends and persisted state changes. Do not send live test messages without authorisation.
+
+Whale Telegram signals must be ENTRY READY, with a valid LONG/SHORT direction. Scanner and whale directions must agree. Keep pullback and market entry ranges, stops, targets and sizing separate. Do not invent profit targets to fill five slots. Preserve saved legacy exit allocations, and label historical calibration limits when the target policy changes.

@@ -379,3 +379,41 @@ test("scanner pipeline retains non-entry analyses but never pushes them", async 
     assert.equal(deliveries, 0);
   }
 });
+
+
+test("whale pullback and market Telegram plans keep their own levels and risk figures", () => {
+  const formatter = loadTs("app/lib/ws2/entry-plan-lines.ts");
+  const plan = (entry, stop, target) => ({ entryLow: entry - 0.01, entryHigh: entry + 0.01, entry, stop, stopAtr: 1,
+    targets: [{ price: target, r: 1, source: "1h swing", exitPct: 100 }], weightedR: 1,
+    size: { riskUsd: 1.5, qty: entry, notional: entry * 2, margin: entry / 2, estLiquidation: stop - 0.01, liquidationSafe: false } });
+  const reading = makeWs2({ plans: { LONG: { pullback: plan(0.26, 0.24, 0.28), market: plan(0.30, 0.27, 0.33) } } });
+  const text = formatter.ws2EntryPlanLines(reading).join("\n");
+  const [pullback, market] = text.split("MARKET ENTRY NOW (LONG)");
+  assert.match(pullback, /PULLBACK ENTRY \(LONG\)/);
+  assert.match(pullback, /0\.24/);
+  assert.doesNotMatch(pullback, /0\.33/);
+  assert.match(market, /0\.27/);
+  assert.match(market, /0\.33/);
+  assert.doesNotMatch(market, /0\.28/);
+  assert.match(market, /WARNING: too close to stop/);
+  reading.plans.LONG.market = null;
+  const missing = formatter.ws2EntryPlanLines(reading).join("\n").split("MARKET ENTRY NOW (LONG)")[1];
+  assert.match(missing, /No supported plan/);
+  assert.doesNotMatch(missing, /0\.24/);
+});
+
+test("structure-only target ladders stay within recent range and never invent five targets", () => {
+  const { structureTargets } = loadTs("app/lib/ws2/engine.ts");
+  const candles = Array.from({ length: 24 }, () => ({ high: 102, low: 98 }));
+  for (const side of ["LONG", "SHORT"]) {
+    const sign = side === "LONG" ? 1 : -1;
+    const candidates = [0.05, 0.5, 1, 8, 20].map(d => ({ price: 100 + sign * d, source: "1h swing" }));
+    const targets = structureTargets(candidates, side, 100, 10, candles, 0.055, 0.02);
+    assert.equal(targets.length, 2);
+    assert.ok(targets.every(t => sign * (t.price - 100) > 0 && Math.abs(t.price - 100) <= 4));
+    assert.ok(Math.abs(targets.reduce((sum, t) => sum + t.exitPct, 0) - 100) < 1e-8);
+    assert.ok(Math.abs(targets[0].r - 0.05) < 1e-8);
+  }
+  assert.deepEqual(structureTargets([], "LONG", 100, 10, candles, 0.055, 0.02), []);
+  assert.deepEqual(structureTargets([{ price: 101, source: "1h swing" }], "LONG", 100, 10, [], 0.055, 0.02), []);
+});

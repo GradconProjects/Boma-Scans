@@ -1,3 +1,4 @@
+import { ws2EntryPlanLines } from "@/app/lib/ws2/entry-plan-lines";
 import { formatPrice } from "@/app/lib/chatgpt-scanner/market";
 import type { SignalSnapshot } from "@/app/lib/chatgpt-scanner/signal-alerts";
 import type { TelegramEvent } from "@/app/lib/telegram-events";
@@ -188,6 +189,7 @@ function ratingText(rating: { rating: number } | null | undefined): string {
 
 function entryPlanLines(signal: SignalSnapshot, ws2: Ws2Rated | null): string[] {
   const side = signal.side;
+  if (ws2?.plans?.[side]) return ws2EntryPlanLines(ws2, side);
   const sideRatings = ws2?.calibration?.ratings?.[side];
   const ws2Pullback = ws2?.plans?.[side]?.pullback ?? null;
   const ws2Market = ws2?.plans?.[side]?.market ?? null;
@@ -337,7 +339,7 @@ export function formatWs2ScannerTelegramLines(
       ") · Risk " +
       signal.riskBand,
     ...entryPlanLines(signal, ws2),
-    "⚖️ R:R " +
+    "⚖️ Scanner reference R:R " +
       signal.rewardR.toFixed(2) +
       "R (net " +
       signal.netRewardR.toFixed(2) +

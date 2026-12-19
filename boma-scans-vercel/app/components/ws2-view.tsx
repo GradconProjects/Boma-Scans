@@ -26,8 +26,8 @@ function LevelsCard({ title, lv, side, note }: { title: string; lv: Levels; side
     <p className="text-sm font-bold text-white">{title}</p><p className="text-slate-400">{note}</p>
     <p className="mt-2 font-mono text-slate-100">👉 Entry {fmt(lv.entryLow)} – {fmt(lv.entryHigh)}</p>
     <p className="font-mono text-rose-200">❌ Stop {fmt(lv.stop)} ({lv.stopAtr} ATR, {(Math.abs(lv.entry - lv.stop) / lv.entry * 100).toFixed(2)}%)</p>
-    {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-emerald-200">🎯 TP{i + 1} {fmt(t.price)} · {t.r}R <span className="font-sans text-[10px] text-slate-500">{t.source}</span></p>)}
-    <p className="mt-1 text-slate-300">⚖️ Weighted reward {lv.weightedR}R across the five targets (30/25/20/15/10%). This is the expected reward, not the distance to TP5.</p>
+    {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-emerald-200">🎯 TP{i + 1} {fmt(t.price)} · {t.r}R <span className="font-sans text-[10px] text-slate-500">{t.source}{t.exitPct !== undefined ? " | close " + t.exitPct.toFixed(1) + "%" : ""}</span></p>)}
+    <p className="mt-1 text-slate-300">⚖️ Weighted reward {lv.weightedR}R across the available targets. This is a planned scenario, not an expected return.</p>
     <p className="mt-2 text-slate-300">💰 If it activates ({side}): risk {usd(lv.size.riskUsd)} → quantity {lv.size.qty.toFixed(3)} · notional {usd(lv.size.notional)} · margin {usd(lv.size.margin)} · est. liquidation {fmt(lv.size.estLiquidation)} {lv.size.liquidationSafe ? "(safely beyond the stop)" : "⚠️ too close to the stop: lower the leverage"}</p>
   </div>;
 }

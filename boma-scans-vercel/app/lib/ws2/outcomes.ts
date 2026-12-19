@@ -4,7 +4,7 @@ import type { Candle, Side, Ws2Status } from "@/app/lib/ws2/engine";
 export type Ws2LogEntry = {
   id: string; at: number; version: string; coin: string; symbol: string; status: Ws2Status; side: Side | null; price: number | null;
   scores: Record<string, number>;
-  plan: { entryLow: number; entryHigh: number; entry: number; stop: number; targets: number[] } | null;
+  plan: { entryLow: number; entryHigh: number; entry: number; stop: number; targets: number[]; exitShares?: number[] } | null;
   inputs: string[];
   costPct: number;
   outcome?: Ws2Outcome;
@@ -51,13 +51,13 @@ export function scoreOutcome(entry: Ws2LogEntry, after: Candle[], now: number, o
     // A stop and a target in the same candle counts as the stop first (conservative).
     if (stopHit && c.time !== fill.time) { realised -= open; open = 0; stopped = true; break; }
     mfe = Math.max(mfe, favour);
-    while (reached < targets.length && (long ? c.high >= targets[reached] : c.low <= targets[reached])) { const share = Math.min(open, EXIT_SHARES[reached] ?? 0); realised += share * sign * (targets[reached] - fill.price) / risk; open -= share; reached++; }
+    while (reached < targets.length && (long ? c.high >= targets[reached] : c.low <= targets[reached])) { const share = Math.min(open, entry.plan.exitShares?.[reached] ?? EXIT_SHARES[reached] ?? 0); realised += share * sign * (targets[reached] - fill.price) / risk; open -= share; reached++; }
     if (open <= 1e-9) break;
   }
   if (open > 1e-9) { const lastC = candles.filter(c => c.time <= fill!.time + TRADE_LIFE_MS).pop(); realised += open * (lastC ? sign * (lastC.close - fill.price) / risk : 0); }
   const netR = Number((realised - costR).toFixed(2)); const shared = { ...base, filled: true, fillPrice: fill.price, netR, mfeR: Number(mfe.toFixed(2)), maeR: Number(mae.toFixed(2)) };
   if (!reached && stopped) return { ...shared, result: "STOP", maeR: -1, note: "Stopped out before TP1: the full risk plus costs was lost." };
-  if (reached > 0) return { ...shared, result: ("TP" + reached) as Ws2Outcome["result"], note: "Reached TP" + reached + (stopped ? ", then the rest was stopped out" : "") + ". Net R counts the partial exits (30/25/20/15/10%), the remainder and costs." };
+  if (reached > 0) return { ...shared, result: ("TP" + reached) as Ws2Outcome["result"], note: "Reached TP" + reached + (stopped ? ", then the rest was stopped out" : "") + ". Net R counts the saved partial exit allocations, the remainder and costs." };
   return { ...shared, result: "EXPIRED IN TRADE", note: "Neither the stop nor TP1 was reached within 24 hours; closed at the last price." };
 }
 
