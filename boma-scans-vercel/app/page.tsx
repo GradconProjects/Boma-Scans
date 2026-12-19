@@ -462,13 +462,13 @@ export default function Home() {
   }, []);
   useEffect(() => { void loadWhaleRatings(); }, [loadWhaleRatings]);
 
-  const startWhaleHandoff = useCallback(async (rows: ScannerRow[], runId: number) => {
+  const startWhaleHandoff = useCallback(async (rows: ScannerRow[], runId: number, live = true) => {
     if (whaleRunRef.current === runId) return;
-    const candidates = scannerPairsForWhales(rows);
-    if (!candidates.length) { setWhaleHandoffStatus("No live scanned pairs available for Whale System 2."); return; }
+    const candidates = scannerPairsForWhales(rows, Math.max(0, Number(accountEquity) || 0), live);
+    if (!candidates.length) { setWhaleHandoffStatus("No scanner signals available for Whale System 2."); return; }
     whaleRunRef.current = runId;
     setWhaleHandoffBusy(true);
-    setWhaleHandoffStatus("Handing " + candidates.length + " scanned pairs to Whale System 2...");
+    setWhaleHandoffStatus("Handing " + candidates.length + " scanner signals to Whale System 2...");
     const show = (result: WhaleHandoffResult, complete = false) => {
       setWhaleHandoffStatus("Whale analysed " + result.analysed + "/" + candidates.length + " | Telegram sent " + result.sent + " | Still queued " + result.pending +
         (complete ? " | Complete" : " | In progress") + (result.errors.length ? " | " + [...new Set(result.errors)].slice(0, 6).join(" ") : ""));
@@ -481,7 +481,7 @@ export default function Home() {
     finally {
       if (whaleRunRef.current === runId) { whaleRunRef.current = null; setWhaleHandoffBusy(false); }
     }
-  }, [loadWhaleRatings]);
+  }, [accountEquity, loadWhaleRatings]);
 
   const runScan = useCallback(async () => {
     scanController.current?.abort();
@@ -1668,9 +1668,13 @@ export default function Home() {
           now={scannerNow} scanning={scannerRunning} live={scannerLive}
           onReview={reviewSignal} onPaper={row => requestTrade(row, "PAPER")}/>
         <section className="mb-4 rounded-xl border border-cyan-300/20 bg-cyan-300/[0.05] p-3">
-          <p role="status" className="text-sm text-cyan-100">{whaleHandoffStatus || "When a live scan completes, every scanned pair is queued for Whale System 2 and Telegram automatically."}</p>
+          <p role="status" className="text-sm text-cyan-100">{whaleHandoffStatus || "When a live scan completes, only scanner signals are queued for Whale System 2 and Telegram."}</p>
           <Button type="button" size="sm" className="mt-2" disabled={scannerRunning || whaleHandoffBusy || scannerMode !== "LIVE" || !scannerRows.length}
-            onClick={() => void startWhaleHandoff(scannerRows, scanRunId.current)}>{whaleHandoffBusy ? "Whale analysis in progress..." : "Retry whale analysis for scanned pairs"}</Button>
+            onClick={() => void startWhaleHandoff(scannerRows, scanRunId.current, scannerLive)}>{whaleHandoffBusy ? "Whale analysis in progress..." : "Retry whale analysis for scanner signals"}</Button>
+        </section>
+        <section className="mb-4 rounded-2xl border border-fuchsia-300/20 bg-fuchsia-300/[0.04] p-3">
+          <RatingFilterButtons filter={ratingFilter} onChange={next => void saveRatingFilter(next)} />
+          <p className="mt-2 text-xs text-slate-500">Visible without opening Market opportunities. Default minimum is 7/10. Pullback and market are judged separately. Unrated rows stay hidden until you choose All ratings.</p>
         </section>
         <Collapsible
           id="opportunities"
@@ -1924,11 +1928,6 @@ export default function Home() {
                   )}
                 </div>
               </div>
-              <div className="rounded-2xl border border-fuchsia-300/20 bg-fuchsia-300/[0.04] p-3">
-                <RatingFilterButtons filter={ratingFilter} onChange={next => void saveRatingFilter(next)} />
-                <p className="mt-2 text-xs text-slate-500">Scanner rows use the Whale System 2 calibrated rating after whale analysis. Default minimum is 7/10. Pullback and market are judged separately. Unrated rows stay hidden until you choose All ratings.</p>
-              </div>
-
               <div className="space-y-2">
                 <div className="hidden grid-cols-[1.2fr_0.7fr_0.6fr_0.65fr_0.8fr_1.1fr_0.6fr_0.7fr_1.1fr_24px] gap-3 px-4 text-xs text-slate-500 lg:grid">{["Symbol", "Direction", "TA", "Rating", "Risk", "Setup", "Net R¹", "Entry", "BTC link", ""].map((label,index)=><span key={index}>{label}</span>)}</div>
                 {scannerRunning && !scannerRows.length

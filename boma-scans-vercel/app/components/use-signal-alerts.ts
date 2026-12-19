@@ -63,9 +63,6 @@ export function useSignalAlerts({rows, equity, live, scanAt, scope, now, partial
       if (result.ledger === ledgerRef.current) return;
       saveLedger(result.ledger);
       if (!result.added.length) return;
-      void fetch("/api/telegram",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"signals",signals:result.added})})
-        .then(async response=>{const payload=await response.json() as {error?:string;message?:string};setTelegramStatus(payload.error || payload.message || "Telegram status unavailable.");})
-        .catch(()=>setTelegramStatus("Telegram delivery failed. Check your connection and configuration."));
       toast.success("🔔 " + result.added.length + " entry-ready setup" + (result.added.length === 1 ? "" : "s"), {
         description: result.added.slice(0, 3).map(item => (item.side === "LONG" ? "🟢 " : "🔴 ") + item.symbol + " · " + item.grade).join("  "),
         action: {label: "View notifications", onClick: onOpen}, duration: 9000,

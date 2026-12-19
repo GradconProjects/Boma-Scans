@@ -92,90 +92,9 @@ export async function POST(request:NextRequest) {
       return reply({push:await savePushSettings({tradingWindows:mode}),window:tradingWindowGate(Date.now(),mode)});
     }
     if(body.action==="events") {
-      if(!config?.enabled)return reply({sent:0,message:"Telegram is not connected."});
-      const events=Array.isArray(body.events)?body.events.slice(0,10):[];
-      // Quiet policy, enforced here so no dashboard build (current or stale) can push monitoring noise:
-      // automatic monitor alerts, updates and the digest are accepted only for pairs the owner entered.
-      let entered=new Set<string>();
-      try {const raw=await readRecord(user.userId,"monitor-memory");if(raw){const parsed=JSON.parse(raw.payload) as {symbols?:Record<string,{armed?:unknown}>};entered=new Set(Object.entries(parsed.symbols??{}).filter(([,m])=>m.armed).map(([s])=>s));}} catch { /* none */ }
-      const allowed=(key:string,symbol:unknown)=>{
-        if(/^trade:/.test(key))return true;                                     // paper / live trade follow-ups the owner opened
-        if(/^monitor:(whale-analysis|[A-Z0-9]+USDT):/.test(key) && /:start:\d+$/.test(key))return true; // explicit "send levels" / whale plan
-        if(/^monitor:whale-analysis:/.test(key))return true;
-        if(/^monitor:digest:/.test(key))return false;
-        const pair=typeof symbol==="string"?symbol:key.split(":")[1];
-        return typeof pair==="string" && entered.has(pair);
-      };
-      let sent=0, blocked=0;
-      for(const event of events) {
-        if(!event || typeof event.key!=="string" || !/^(monitor|trade):[\w:.\- ]{1,200}$/.test(event.key) || !Array.isArray(event.lines))continue;
-        if(!allowed(event.key,event.symbol)){blocked++;continue;}
-        const lines=event.lines.filter((line:unknown):line is string=>typeof line==="string" && line.length<=600).slice(0,12);
-        if(!lines.length)continue;
-        const key="event:"+event.key;
-        let claimed:boolean;
-        if(env.DB){claimed=!!(await env.DB.prepare("INSERT INTO telegram_deliveries(user_id,signal_key,status,created_at) VALUES(?,?,'PENDING',?) ON CONFLICT(user_id,signal_key) DO NOTHING RETURNING status").bind(user.userId,key,Date.now()).first());}
-        else {const seen=memory().deliveries,id=recordKey(user.userId,key);claimed=!seen.has(id);if(claimed)seen.set(id,Date.now());}
-        if(!claimed)continue;
-        const text=renderTelegramHtml(lines);
-        const buttons=Array.isArray(event.buttons)?(event.buttons as TelegramButton[]).filter(b=>b&&typeof b.text==="string"&&typeof b.data==="string"&&b.data.length<=64).slice(0,8):[];
-        try {
-          const chunks=telegramChunks(text);
-          for(const [index,chunk] of chunks.entries())await telegramCall(env.TELEGRAM_BOT_TOKEN,"sendMessage",{chat_id:config.chatId,text:chunk,parse_mode:"HTML",...(buttons.length&&index===chunks.length-1?{reply_markup:keyboardRows(buttons)}:{})});
-          if(env.DB)await env.DB.prepare("UPDATE telegram_deliveries SET status='SENT' WHERE user_id=? AND signal_key=?").bind(user.userId,key).run();sent++;
-        } catch(error) {
-          if(env.DB)await env.DB.prepare("UPDATE telegram_deliveries SET status='UNCONFIRMED' WHERE user_id=? AND signal_key=?").bind(user.userId,key).run();
-          return reply({sent,error:error instanceof Error?error.message:"Telegram delivery could not be confirmed."},502);
-        }
-      }
-      return reply({sent,blocked,message:sent?"Follow-up delivered.":"Nothing new to send."});
+      return reply({sent:0,blocked:Array.isArray(body.events)?body.events.length:0,message:"Automatic Telegram follow-ups are off. Whale System 2 screenshot reports are the only automatic messages."});
     }
     if(body.action!=="signals")return reply({error:"Unknown Telegram action."},400);
-    if(!config?.enabled)return reply({sent:0,message:"Telegram is not connected."});
-    const ledger=parseSignalLedger(JSON.stringify({version:1,notifications:body.signals,scopes:{}}));
-    let sent=0;
-    for(const signal of ledger.notifications.slice(0,2)) {
-      const plan=restoreEntryExecutionPlan(signal.executionPlan);
-      if(!plan || Date.now()>=signal.expiresAt || signal.withdrawnAt)continue;
-      const match=/^(\d+)([mh])$/.exec(plan.timeframe);if(!match)continue;
-      const interval=String(Number(match[1])*(match[2]==="h"?60:1));if(!INTERVAL_MS[interval])continue;
-      const [context,macro]=contextIntervals(interval);
-      const [fast,contextBars,macroBars,btc,btcDaily,quote]=await Promise.all([bars(signal.symbol,interval),bars(signal.symbol,context,400),bars(signal.symbol,macro,360),bars("BTCUSDT",interval),bars("BTCUSDT","D",360).catch(()=>[] as Candle[]),marketRead({kind:"ticker",symbol:signal.symbol})]);
-      if(fast.length<31 || contextBars.length<31 || macroBars.length<31 || !quote.time || Date.now()-quote.time>15000)continue;
-      const ticker=normalizeTicker(quote.result!.list[0] as Record<string,unknown>);
-      const analysis=analyzeMarket(fast,contextBars,macroBars,ticker,signal.style,{flexibility:signal.flexibility});
-      const btcContext=analyzeBtcRelationship(signal.symbol,fast,btc,analysis,btcDaily);
-      // Same push policy as the scheduled scan. The major-event read and the whale stance are computed for information only.
-      const gateRow=scannerRowFromAnalysis(ticker,analysis,false,undefined,signal.style,btcContext);
-      const gate=majorEventGate(gateRow,analysis,fast);
-      const whales=await whaleAlignment(signal.symbol,analysis.bias).catch(()=>({stance:"NEUTRAL" as const,detail:"",coin:null}));
-      // A confirmed entry does not have to line up with a major event, and whales against the side do not hold it; both are information only.
-      // Only the owner's own Monday/Tuesday switch (off by default) can hold a call.
-      void gate; void whales;
-      if(!tradingWindowGate(Date.now(),(await pushSettings()).tradingWindows).ok)continue;
-      // Same plan = same side and the trigger/stop within 15% of a normal candle
-      // range. Exact float equality silently dropped valid alerts whenever the
-      // server saw one more candle or a slightly different history window.
-      const tolerance=Math.max(plan.referenceAtr*0.15,plan.trigger*1e-6);
-      const sameLevels = Math.abs(analysis.executionPlan.trigger-plan.trigger)<=tolerance && Math.abs(analysis.stop-plan.stop)<=tolerance;
-      const stillConfirmed = analysis.executionPlan.confirmationTime!==null && (plan.confirmationTime===null || analysis.executionPlan.confirmationTime>=plan.confirmationTime);
-      if(!sameLevels || !analysis.entryReady || analysis.bias!==signal.side || btcContext.divergenceVerdict==="REJECT" || entryExecutionBlocker(plan,ticker.lastPrice,Date.now()) || !stillConfirmed)continue;
-      // Send the original fixed levels only while fresh analysis still approves the same plan.
-      const key=[signal.symbol,interval,signal.side,plan.confirmationTime,plan.trigger,plan.stop].join(":");
-      let claimed:boolean;
-      if(env.DB){claimed=!!(await env.DB.prepare("INSERT INTO telegram_deliveries(user_id,signal_key,status,created_at) VALUES(?,?,'PENDING',?) ON CONFLICT(user_id,signal_key) DO NOTHING RETURNING status").bind(user.userId,key,Date.now()).first());}
-      else {const seen=memory().deliveries,id=recordKey(user.userId,key);claimed=!seen.has(id);if(claimed)seen.set(id,Date.now());}
-      if(!claimed)continue;
-      try {
-        const text=telegramSignalHtml({...signal,btcExplanation:btcContext.explanation},false,Date.now(),appLink(request.nextUrl.origin,signal.symbol));
-        const chunks=telegramChunks(text);
-        for(const [index,chunk] of chunks.entries())await telegramCall(env.TELEGRAM_BOT_TOKEN,"sendMessage",{chat_id:config.chatId,text:chunk,parse_mode:"HTML",...(index===chunks.length-1?{reply_markup:keyboardRows(signalButtons(signal.symbol))}:{})});
-        if(env.DB)await env.DB.prepare("UPDATE telegram_deliveries SET status='SENT' WHERE user_id=? AND signal_key=?").bind(user.userId,key).run();sent++;
-      }catch {
-        if(env.DB)await env.DB.prepare("UPDATE telegram_deliveries SET status='UNCONFIRMED' WHERE user_id=? AND signal_key=?").bind(user.userId,key).run();
-        return reply({error:"Telegram delivery could not be confirmed. It will not auto-resend this setup, to avoid duplicate or partial alerts."},502);
-      }
-    }
-    return reply({sent,message:sent?"Telegram alert delivered.":"No new still-valid signal to send."});
+    return reply({sent:0,message:"Automatic scanner entry signals are not sent to Telegram. Whale System 2 screenshot reports are the only automatic messages."});
   } catch(error) {return reply({error:(error instanceof Error && error.message?error.message:"Telegram or fresh market analysis is unavailable.")+" No delivery was confirmed."},502);}
 }

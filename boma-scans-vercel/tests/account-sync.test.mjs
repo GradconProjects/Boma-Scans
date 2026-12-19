@@ -101,11 +101,10 @@ test('Monitored-pair and trade follow-ups are pushed to Telegram once per key',a
  sqlite.prepare("INSERT INTO account_records(user_id,record_key,payload,revision,updated_at) VALUES(?,?,?,1,?)").run('alice','monitor-memory',JSON.stringify({symbols:{ABCUSDT:{armed:{symbol:'ABCUSDT',side:'LONG',planKey:'k',entry:100,stop:95,targets:[101],weights:[100],hit:0,armedAt:1}}}}),Date.now());
  const events=[{key:'monitor:ABCUSDT:LONG:100:95:0:AT TRIGGER',symbol:'ABCUSDT',lines:['🔔 ABCUSDT LONG · AT TRIGGER','📍 Price 100.5','<b>not html</b>']},{key:'bad key',lines:['x']}];
  const first=await (await telegramMod.exports.POST(request('POST',{action:'events',events}))).json();
- assert.equal(first.sent,1,JSON.stringify(first));
- assert.equal(telegramSent.length,before+1);
- assert.match(telegramSent.at(-1)[2].text,/^<b>🔔 ABCUSDT LONG · AT TRIGGER<\/b>\n\n📍 Price <code>100.5<\/code>\n&lt;b&gt;not html&lt;\/b&gt;$/);
+ assert.equal(first.sent,0,JSON.stringify(first));
+ assert.equal(telegramSent.length,before);
  const second=await (await telegramMod.exports.POST(request('POST',{action:'events',events}))).json();
- assert.equal(second.sent,0,'same key is not resent');
+ assert.equal(second.sent,0,'automatic follow-ups stay off');
 });
 sqlite.exec(readFileSync(new URL('../drizzle/0002_sour_bloodscream.sql',import.meta.url),'utf8'));
 const pollFile=fileURLToPath(new URL('../app/api/telegram/poll/route.ts',import.meta.url));
