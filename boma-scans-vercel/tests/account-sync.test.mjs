@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
@@ -7,14 +8,14 @@ import {DatabaseSync} from 'node:sqlite';
 const require=createRequire(import.meta.url);
 const realModules=new Map();
 function loadReal(relative){
- const file=new URL('../'+relative,import.meta.url).pathname;
+ const file=fileURLToPath(new URL('../'+relative,import.meta.url));
  if(realModules.has(file))return realModules.get(file).exports;
  const m=new Module(file);realModules.set(file,m);
  m.require=spec=>spec.startsWith('@/')?loadReal(spec.slice(2)+'.ts'):require(spec);
  m._compile(ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,file);
  return m.exports;
 }
-const memoryFile=new URL('../app/server/memory-store.ts',import.meta.url).pathname;
+const memoryFile=fileURLToPath(new URL('../app/server/memory-store.ts',import.meta.url));
 const memoryMod=new Module(memoryFile);memoryMod.require=require;
 memoryMod._compile(ts.transpileModule(readFileSync(memoryFile,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,memoryFile);
 const sqlite=new DatabaseSync(':memory:');
@@ -22,7 +23,7 @@ sqlite.exec(readFileSync(new URL('../drizzle/0000_stiff_leader.sql',import.meta.
 sqlite.exec(readFileSync(new URL('../drizzle/0001_abnormal_zemo.sql',import.meta.url),'utf8'));
 let user={userId:'alice'};
 const env={DB:{prepare(sql){return {async run(){return sqlite.prepare(sql).run();},bind(...args){return {async run(){return sqlite.prepare(sql).run(...args);},async first(){return sqlite.prepare(sql).get(...args)??null;},async all(){return {results:sqlite.prepare(sql).all(...args)};}};}};}}};
-const file=new URL('../app/api/sync/route.ts',import.meta.url).pathname;
+const file=fileURLToPath(new URL('../app/api/sync/route.ts',import.meta.url));
 const mod=new Module(file);
 mod.require=spec=>{
  if(spec==='@/app/server/env')return {env};
@@ -61,7 +62,7 @@ test('Sync rejects invalid symbols, invalid revisions and malformed records',asy
  for(const body of [{key:'workspace',value:{...workspace,symbol:'bad'},revision:1},{key:'workspace',value:workspace,revision:-1},{key:'other',value:workspace,revision:0}]) assert.equal((await api.PUT(request('PUT',body))).status,400);
 });
 
-const telegramFile=new URL('../app/api/telegram/route.ts',import.meta.url).pathname;
+const telegramFile=fileURLToPath(new URL('../app/api/telegram/route.ts',import.meta.url));
 const telegramMod=new Module(telegramFile);
 telegramMod.require=spec=>{
  if(spec==='@/app/server/env')return {env};
@@ -107,14 +108,14 @@ test('Monitored-pair and trade follow-ups are pushed to Telegram once per key',a
  assert.equal(second.sent,0,'same key is not resent');
 });
 sqlite.exec(readFileSync(new URL('../drizzle/0002_sour_bloodscream.sql',import.meta.url),'utf8'));
-const pollFile=new URL('../app/api/telegram/poll/route.ts',import.meta.url).pathname;
+const pollFile=fileURLToPath(new URL('../app/api/telegram/poll/route.ts',import.meta.url));
 const pollMod=new Module(pollFile);const commands=[];
 pollMod.require=spec=>{
  if(spec==='@/app/server/env')return {env};
  if(spec==='@/app/server/memory-store')return memoryMod.exports;
  if(spec==='@/app/server/owner-auth')return {getOwnerUser:async()=>user};
  if(spec==='@/app/server/telegram-controls')return {handleCommand:async(...args)=>commands.push(args)};
- if(spec==='@/app/server/telegram-poll'){const f=new URL('../app/server/telegram-poll.ts',import.meta.url).pathname;const pm=new Module(f);pm.require=pollMod.require;pm._compile(ts.transpileModule(readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,f);return pm.exports;}
+ if(spec==='@/app/server/telegram-poll'){const f=fileURLToPath(new URL('../app/server/telegram-poll.ts',import.meta.url));const pm=new Module(f);pm.require=pollMod.require;pm._compile(ts.transpileModule(readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,f);return pm.exports;}
  if(spec==='@/app/server/telegram')return {telegramCall:async()=>({})};
  return require(spec);
 };

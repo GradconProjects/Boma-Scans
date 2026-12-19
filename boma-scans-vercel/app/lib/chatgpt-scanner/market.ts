@@ -226,6 +226,15 @@ export type ScannerRow = {
   rr: number;
   entry: number;
   stop: number;
+  entryLow?: number;
+  entryHigh?: number;
+  marketEntry?: {
+    status: string;
+    score: number;
+    entry: number;
+    stop: number;
+    targets: Array<{ price: number; rewardR: number; level?: number }>;
+  };
   tp1: number;
   tp2: number;
   tp3: number;
@@ -2706,6 +2715,21 @@ export function scannerRowFromAnalysis(
     rr: analysis.rr,
     entry: analysis.entry,
     stop: analysis.stop,
+    entryLow: analysis.scalpPlan?.entryLow,
+    entryHigh: analysis.scalpPlan?.entryHigh,
+    marketEntry: analysis.immediateEntry
+      ? {
+          status: analysis.immediateEntry.status,
+          score: analysis.immediateEntry.score,
+          entry: analysis.immediateEntry.entry,
+          stop: analysis.immediateEntry.stop,
+          targets: analysis.immediateEntry.targets.map((target) => ({
+            price: target.price,
+            rewardR: target.rewardR,
+            level: target.level,
+          })),
+        }
+      : undefined,
     tp1: analysis.tp1,
     tp2: analysis.tp2,
     tp3: analysis.tp3,

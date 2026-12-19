@@ -1,11 +1,12 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import ts from "typescript";
 import Module, { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const require = createRequire(import.meta.url);
-const file = new URL("../app/lib/trigger-monitor.ts", import.meta.url).pathname;
-const root = new URL("..", import.meta.url).pathname;
+const file = fileURLToPath(new URL("../app/lib/trigger-monitor.ts", import.meta.url));
+const root = fileURLToPath(new URL("..", import.meta.url));
 const modules = new Map();
 function load(absolute) {
   if (modules.has(absolute)) return modules.get(absolute).exports;

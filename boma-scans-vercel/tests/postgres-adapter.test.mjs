@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 // Runs the app's SQL through the Postgres path (as used with Supabase) on an
 // in-process Postgres (PGlite), via the same D1-shaped adapter the routes use.
 import test from "node:test";
@@ -14,14 +15,14 @@ function load(file, mocks = {}) {
   mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
   return mod.exports;
 }
-const envModule = load(new URL("../app/server/env.ts", import.meta.url).pathname);
+const envModule = load(fileURLToPath(new URL("../app/server/env.ts", import.meta.url)));
 const pg = new PGlite();
 for (const statement of envModule.POSTGRES_SCHEMA) await pg.exec(statement);
 const execute = async (sql, args) => { const result = await pg.query(envModule.toPositional(sql), args); return { rows: result.rows, rowsAffected: result.affectedRows ?? 0 }; };
 const env = { DB: envModule.makeDatabase(async () => execute), TELEGRAM_BOT_TOKEN: "TEST_ONLY", TELEGRAM_CHAT_ID: "123456", TELEGRAM_OWNER_EMAIL: "alice@example.test" };
 let user = { userId: "alice", email: "alice@example.test" };
 const mocks = { "@/app/server/env": { env }, "@/app/server/owner-auth": { getOwnerUser: async () => user }, "@/app/lib/trade-manager": { parseStoredTrades: value => JSON.parse(value).filter(item => item.id && item.entryPrice > 0) } };
-const sync = load(new URL("../app/api/sync/route.ts", import.meta.url).pathname, mocks);
+const sync = load(fileURLToPath(new URL("../app/api/sync/route.ts", import.meta.url)), mocks);
 const request = (body, origin = "https://app.local") => ({ nextUrl: new URL("https://app.local/api/sync?scope=workspace"), headers: new Headers({ origin }), text: async () => JSON.stringify(body) });
 const workspace = { symbol: "BTCUSDT", interval: "60", style: "DAY" };
 

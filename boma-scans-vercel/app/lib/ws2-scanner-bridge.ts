@@ -181,6 +181,79 @@ export function assessWs2ForSignal(
   };
 }
 
+
+function ratingText(rating: { rating: number } | null | undefined): string {
+  return rating ? rating.rating + "/10" : "unrated";
+}
+
+function entryPlanLines(signal: SignalSnapshot, ws2: Ws2Rated | null): string[] {
+  const side = signal.side;
+  const sideRatings = ws2?.calibration?.ratings?.[side];
+  const ws2Pullback = ws2?.plans?.[side]?.pullback ?? null;
+  const ws2Market = ws2?.plans?.[side]?.market ?? null;
+  const zoneLow = typeof signal.entryLow === "number" && Number.isFinite(signal.entryLow) ? signal.entryLow : null;
+  const zoneHigh = typeof signal.entryHigh === "number" && Number.isFinite(signal.entryHigh) ? signal.entryHigh : null;
+  const zoneMid = zoneLow !== null && zoneHigh !== null ? (zoneLow + zoneHigh) / 2 : null;
+  const preferredIsPullback =
+    zoneMid !== null && Math.abs(signal.entry - zoneMid) <= Math.abs(zoneHigh! - zoneLow!) / 2 + Math.abs(zoneMid) * 1e-9;
+  const lines: string[] = [];
+
+  lines.push("", "📍 PULLBACK ENTRY");
+  if (ws2Pullback) {
+    lines.push("👉 Entry: " + formatPrice(ws2Pullback.entry));
+    lines.push("• Zone: " + formatPrice(ws2Pullback.entryLow) + " – " + formatPrice(ws2Pullback.entryHigh));
+    lines.push("❌ Stop: " + formatPrice(ws2Pullback.stop));
+    for (const [index, tp] of ws2Pullback.targets.entries()) {
+      lines.push("🎯 TP" + (index + 1) + ": " + formatPrice(tp.price) + " · " + tp.r.toFixed(2) + "R");
+    }
+  } else if (zoneMid !== null) {
+    lines.push("👉 Entry: " + formatPrice(preferredIsPullback ? signal.entry : zoneMid));
+    lines.push("• Zone: " + formatPrice(zoneLow!) + " – " + formatPrice(zoneHigh!));
+    if (preferredIsPullback) {
+      lines.push("❌ Stop: " + formatPrice(signal.stop));
+      for (const [index, tp] of signal.targets.entries()) {
+        lines.push(
+          "🎯 TP" + (index + 1) + ": " + formatPrice(tp.price) + " · " + tp.rewardR.toFixed(2) + "R (" + tp.exitPct + "%)",
+        );
+      }
+    }
+  } else if (signal.setupType === "PULLBACK") {
+    lines.push("👉 Entry: " + formatPrice(signal.entry));
+    lines.push("❌ Stop: " + formatPrice(signal.stop));
+    for (const [index, tp] of signal.targets.entries()) {
+      lines.push(
+        "🎯 TP" + (index + 1) + ": " + formatPrice(tp.price) + " · " + tp.rewardR.toFixed(2) + "R (" + tp.exitPct + "%)",
+      );
+    }
+  } else {
+    lines.push("• Pullback entry plan unavailable on this scan.");
+  }
+  lines.push("🎓 Calibrated rating (pullback): " + ratingText(sideRatings?.pullback));
+
+  const market = signal.marketEntry;
+  lines.push("", "📍 MARKET ENTRY");
+  if (market) {
+    lines.push("• Status: " + market.status + " · Score " + market.score + "/100");
+    lines.push("👉 Entry: " + formatPrice(market.entry));
+    lines.push("❌ Stop: " + formatPrice(market.stop));
+    for (const [index, tp] of market.targets.entries()) {
+      lines.push("🎯 TP" + (index + 1) + ": " + formatPrice(tp.price) + " · " + tp.rewardR.toFixed(2) + "R");
+    }
+  } else if (ws2Market) {
+    lines.push("👉 Entry: " + formatPrice(ws2Market.entry));
+    lines.push("❌ Stop: " + formatPrice(ws2Market.stop));
+    for (const [index, tp] of ws2Market.targets.entries()) {
+      lines.push("🎯 TP" + (index + 1) + ": " + formatPrice(tp.price) + " · " + tp.r.toFixed(2) + "R");
+    }
+  } else {
+    lines.push("👉 Entry: " + formatPrice(signal.entry));
+    lines.push("❌ Stop: " + formatPrice(signal.stop));
+  }
+  lines.push("🎓 Calibrated rating (market): " + ratingText(sideRatings?.market));
+
+  return lines;
+}
+
 export function formatWs2ScannerTelegramLines(
   signal: SignalSnapshot,
   ws2: Ws2Rated | null,
@@ -263,20 +336,7 @@ export function formatWs2ScannerTelegramLines(
       signal.entryGrade +
       ") · Risk " +
       signal.riskBand,
-    "👉 Entry: " + formatPrice(signal.entry),
-    "❌ Stop: " + formatPrice(signal.stop),
-    ...signal.targets.map(
-      (tp, index) =>
-        "🎯 TP" +
-        (index + 1) +
-        ": " +
-        formatPrice(tp.price) +
-        " · " +
-        tp.rewardR.toFixed(2) +
-        "R (" +
-        tp.exitPct +
-        "%)",
-    ),
+    ...entryPlanLines(signal, ws2),
     "⚖️ R:R " +
       signal.rewardR.toFixed(2) +
       "R (net " +

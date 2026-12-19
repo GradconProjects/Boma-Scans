@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
       ? flexParam
       : "STRICT";
   const dryRun = params.get("dryRun") === "1" || params.get("dryRun") === "true";
-  const maxPairs = Number(params.get("maxPairs")) || 60;
+  const maxPairs = Number(params.get("maxPairs")) || 200;
 
   const result = await runWs2ScannerPipeline({
     origin: request.nextUrl.origin,

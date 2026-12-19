@@ -253,8 +253,8 @@ export async function runWs2ScannerPipeline(
   const now = options.now ?? started;
   const style: TradingStyle = options.style ?? "DAY";
   const flexibility: FlexibilityMode = options.flexibility ?? "STRICT";
-  const maxPairs = Math.max(1, Math.min(120, options.maxPairs ?? 60));
-  const maxSignals = Math.max(1, Math.min(10, options.maxSignals ?? 6));
+  const maxPairs = Math.max(1, Math.min(200, options.maxPairs ?? 200));
+  const maxSignals = Math.max(1, options.maxSignals ?? 100);
   const cooldownMs = options.cooldownMs ?? WS2_SCANNER_COOLDOWN_MS;
   const dryRun = Boolean(options.dryRun);
   const budgetMs = options.budgetMs ?? 42_000;

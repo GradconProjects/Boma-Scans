@@ -28,6 +28,15 @@ export type SignalSnapshot = {
   riskBand: ScannerRow["riskBand"];
   entry: number;
   stop: number;
+  entryLow?: number;
+  entryHigh?: number;
+  marketEntry?: {
+    status: string;
+    score: number;
+    entry: number;
+    stop: number;
+    targets: Array<{ price: number; rewardR: number; level?: number }>;
+  };
   targets: TakeProfitLevel[];
   rewardR: number;
   netRewardR: number;
@@ -73,6 +82,7 @@ export function snapshotSignal(pick: MediumRiskRecommendation): SignalSnapshot {
     setupType: row.setupType, regime: row.regime, rating: row.ratingScore,
     grade: row.ratingGrade, score: row.score, entryQuality: row.entryQuality,
     entryGrade: row.entryGrade, riskBand: row.riskBand, entry: row.entry, stop: row.stop,
+    entryLow: row.entryLow, entryHigh: row.entryHigh, marketEntry: row.marketEntry,
     targets: row.takeProfits.map(target => ({...target, sources: [...target.sources]})),
     rewardR: row.rr, netRewardR: row.netRewardR, leverage: pick.leverage,
     riskPct: pick.riskPct, riskAmount: pick.riskAmount, quantity: pick.quantity,

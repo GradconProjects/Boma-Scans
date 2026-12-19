@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import ts from "typescript";
 const require = createRequire(import.meta.url);
-const file = new URL("../app/lib/ws2/engine.ts", import.meta.url).pathname;
+const file = fileURLToPath(new URL("../app/lib/ws2/engine.ts", import.meta.url));
 const mod = new Module(file); mod.require = require;
 mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { runWs2, ws2Lines, percentile } = mod.exports;
@@ -118,7 +119,7 @@ test("A confirmed pullback in an uptrend can become ENTRY READY with risk-based 
 });
 
 // ── Outcome scoring (shadow-mode log)
-const ofile = new URL("../app/lib/ws2/outcomes.ts", import.meta.url).pathname;
+const ofile = fileURLToPath(new URL("../app/lib/ws2/outcomes.ts", import.meta.url));
 const omod = new Module(ofile); omod.require = require;
 omod._compile(ts.transpileModule(readFileSync(ofile, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, ofile);
 const { scoreOutcome, summarise } = omod.exports;
@@ -152,7 +153,7 @@ test("Outcome: fill then targets, fill then stop, same-candle conflict counts as
 });
 
 test("Symbols: kPEPE, KPEPE, PEPE and 1000PEPE all resolve to the real Bybit pair; unknown coins resolve to nothing", () => {
-  const sfile = new URL("../app/lib/ws2/symbols.ts", import.meta.url).pathname; const sm = new Module(sfile); sm.require = require;
+  const sfile = fileURLToPath(new URL("../app/lib/ws2/symbols.ts", import.meta.url)); const sm = new Module(sfile); sm.require = require;
   sm._compile(ts.transpileModule(readFileSync(sfile, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, sfile);
   const { resolveBybitSymbol } = sm.exports; const listed = new Set(["BTCUSDT", "1000PEPEUSDT", "10000SATSUSDT", "KASUSDT", "NEARUSDT"]);
   for (const typed of ["kPEPE", "KPEPE", "PEPE", "1000PEPE", "1000pepeusdt", "kpepe"]) assert.equal(resolveBybitSymbol(typed, listed), "1000PEPEUSDT", typed);
@@ -162,7 +163,7 @@ test("Symbols: kPEPE, KPEPE, PEPE and 1000PEPE all resolve to the real Bybit pai
 
 // ── Calibrated rating
 const cal = JSON.parse(readFileSync(new URL("../app/lib/ws2/calibration-data.json", import.meta.url), "utf8"));
-const rfile = new URL("../app/lib/ws2/rating.ts", import.meta.url).pathname; const rmod = new Module(rfile); rmod.require = require;
+const rfile = fileURLToPath(new URL("../app/lib/ws2/rating.ts", import.meta.url)); const rmod = new Module(rfile); rmod.require = require;
 rmod._compile(ts.transpileModule(readFileSync(rfile, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, rfile);
 const { applyCalibration, rate, ratingFeatures, ratingLines } = rmod.exports;
 

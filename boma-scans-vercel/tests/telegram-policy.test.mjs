@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import ts from "typescript";
 const require = createRequire(import.meta.url);
-const file = new URL("../app/lib/telegram-policy.ts", import.meta.url).pathname; const mod = new Module(file); mod.require = require;
+const file = fileURLToPath(new URL("../app/lib/telegram-policy.ts", import.meta.url)); const mod = new Module(file); mod.require = require;
 mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { telegramDecision } = mod.exports;
 const quiet = { mode: "ENTRIES_ONLY", enteredCoins: [] }, inSol = { mode: "ENTRIES_ONLY", enteredCoins: ["SOL"] }, loud = { mode: "EVERYTHING", enteredCoins: [] };
