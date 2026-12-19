@@ -86,8 +86,8 @@ function reading(overrides = {}) {
     },
     plans: {
       LONG: {
-        pullback: { entryLow: 99, entryHigh: 101, entry: 100, stop: 95, stopAtr: 1, targets: [{ price: 107.5, r: 1.5, source: "1.5R", exitPct: 50 }, { price: 110, r: 2, source: "2R", exitPct: 50 }], weightedR: 1.75, size: { riskUsd: 40, qty: 8, notional: 800, margin: 160, estLiquidation: 80, liquidationSafe: true } },
-        market: { entryLow: 100, entryHigh: 100, entry: 100, stop: 96, stopAtr: 1, targets: [{ price: 106, r: 1.5, source: "1.5R", exitPct: 50 }, { price: 108, r: 2, source: "2R", exitPct: 50 }], weightedR: 1.75, size: { riskUsd: 40, qty: 10, notional: 1000, margin: 200, estLiquidation: 80, liquidationSafe: true } },
+        pullback: { entryLow: 99, entryHigh: 101, entry: 100, stop: 95, stopAtr: 1, targets: [{ price: 107.5, r: 1.5, source: "1.5R · close half, then stop to entry", exitPct: 50 }, { price: 110, r: 2, source: "2R · close remainder", exitPct: 50 }], weightedR: 1.75, size: { riskUsd: 40, qty: 8, notional: 800, margin: 160, estLiquidation: 80, liquidationSafe: true } },
+        market: { entryLow: 100, entryHigh: 100, entry: 100, stop: 96, stopAtr: 1, targets: [{ price: 106, r: 1.5, source: "1.5R · close half, then stop to entry", exitPct: 50 }, { price: 108, r: 2, source: "2R · close remainder", exitPct: 50 }], weightedR: 1.75, size: { riskUsd: 40, qty: 10, notional: 1000, margin: 200, estLiquidation: 80, liquidationSafe: true } },
       },
       SHORT: { pullback: null, market: null },
     },
@@ -202,7 +202,10 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.match(text, /🎯 TP1 /);
   assert.match(text, /🎯 TP2 /);
   assert.match(text, /💰 If it activates \(LONG\): risk \$40.00/);
-  assert.match(text, /1.5R/);
+  assert.match(text, /🎯 TP1 107\.500 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
+  assert.match(text, /🎯 TP2 110\.000 · 2R · close remainder \| close 50\.0%/);
+  assert.doesNotMatch(text, /1\.5R · 1\.5R/);
+  assert.doesNotMatch(text, /2R · 2R/);
   assert.match(text, /below minimum 7\/10/);
   const missing = plans.ws2EntryPlanLines(reading({
     calibration: { ...reading().calibration, ratings: { LONG: { pullback: null, market: { rating: 9 } }, SHORT: { pullback: null, market: null } } },
@@ -220,5 +223,9 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.match(full, /❌ Stop /);
   assert.match(full, /🎯 TP1 /);
   assert.match(full, /💰 If it activates/);
+  assert.doesNotMatch(full, /1\.5R · 1\.5R/);
+  assert.doesNotMatch(full, /2R · 2R/);
+  assert.match(full, /🎯 TP1 107\.500 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
+  assert.match(full, /🎯 TP1 106\.000 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
   assert.ok(calibrated.ws2RatedLines(reading()).join("\n").includes("WHALE SYSTEM 2"));
 });

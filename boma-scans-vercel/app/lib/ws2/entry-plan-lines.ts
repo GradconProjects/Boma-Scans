@@ -4,6 +4,15 @@ import { DEFAULT_RATING_FILTER, calibratedRatingOf, planRatingLabel, type Rating
 
 const usd = (value: number) => "$" + (value >= 1000 ? Math.round(value).toLocaleString("en-AU") : value.toFixed(2));
 
+/** Show the R multiple once. Strategy sources already start with "1.5R" or "2R". */
+export function targetRewardText(target: { r: number; source: string }) {
+  const rLabel = target.r + "R";
+  const source = (target.source ?? "").trim();
+  if (!source) return rLabel;
+  if (source === rLabel || source.startsWith(rLabel + " ") || source.startsWith(rLabel + " ·") || source.startsWith(rLabel + "·")) return source;
+  return rLabel + " · " + source;
+}
+
 function planBlock(reading: Ws2Rated, side: Side, kind: "pullback" | "market", plan: Levels | null | undefined, filter: RatingFilter): string[] {
   const heading = kind === "pullback"
     ? "📍 PULLBACK ENTRY (" + side + ")"
@@ -27,7 +36,7 @@ function planBlock(reading: Ws2Rated, side: Side, kind: "pullback" | "market", p
   lines.push("❌ Stop " + fmt(plan.stop) + " (" + plan.stopAtr + " ATR, " + (Math.abs(plan.entry - plan.stop) / plan.entry * 100).toFixed(2) + "%)");
   if (!plan.targets.length) lines.push("No supported profit ladder for this plan. Wait; no profit targets are invented.");
   for (const [i, target] of plan.targets.entries()) {
-    lines.push("🎯 TP" + (i + 1) + " " + fmt(target.price) + " · " + target.r + "R · " + target.source +
+    lines.push("🎯 TP" + (i + 1) + " " + fmt(target.price) + " · " + targetRewardText(target) +
       (target.exitPct === undefined ? "" : " | close " + target.exitPct.toFixed(1) + "%"));
   }
   lines.push("⚖️ Weighted reward " + plan.weightedR + "R across the available targets. This is a planned scenario, not an expected return.");

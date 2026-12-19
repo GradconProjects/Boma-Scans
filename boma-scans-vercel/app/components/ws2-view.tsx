@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fmt, type Levels } from "@/app/lib/ws2/engine";
+import { targetRewardText } from "@/app/lib/ws2/entry-plan-lines";
 import { spanWords, type Ws2Calibration, type Ws2Rated as Ws2Result } from "@/app/lib/ws2/rating";
 import type { Ws2LogEntry, Ws2Performance } from "@/app/lib/ws2/outcomes";
 import type { Ws2Source } from "@/app/lib/ws2/registry";
@@ -28,7 +29,7 @@ function LevelsCard({ title, lv, side, note, rating }: { title: string; lv: Leve
     <p className="text-sm font-bold text-white">{title}</p><p className="text-slate-400">{note}</p>
     <p className="mt-2 font-mono text-slate-100">👉 Entry {fmt(lv.entryLow)} – {fmt(lv.entryHigh)}</p>
     <p className="font-mono text-rose-300">❌ Stop {fmt(lv.stop)} ({lv.stopAtr} ATR, {(Math.abs(lv.entry - lv.stop) / lv.entry * 100).toFixed(2)}%)</p>
-    {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-fuchsia-200">🎯 TP{i + 1} {fmt(t.price)} · {t.r}R <span className="font-sans text-[10px] text-slate-500">{t.source}{t.exitPct !== undefined ? " | close " + t.exitPct.toFixed(1) + "%" : ""}</span></p>)}
+    {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-fuchsia-200">🎯 TP{i + 1} {fmt(t.price)} · {targetRewardText(t)}{t.exitPct !== undefined ? " | close " + t.exitPct.toFixed(1) + "%" : ""}</p>)}
     <p className="mt-1 text-slate-300">⚖️ Weighted reward {lv.weightedR}R across the available targets. This is a planned scenario, not an expected return.</p>
     <p className="mt-2 text-amber-100">💰 If it activates ({side}): risk {usd(lv.size.riskUsd)} → quantity {lv.size.qty.toFixed(3)} · notional {usd(lv.size.notional)} · margin {usd(lv.size.margin)} · est. liquidation {fmt(lv.size.estLiquidation)} {lv.size.liquidationSafe ? "(safely beyond the stop)" : "⚠️ too close to the stop: lower the leverage"}</p>
     <p className="mt-1 text-cyan-100">🎓 Calibrated rating: {rating ? rating + "/10" : "missing"}</p>

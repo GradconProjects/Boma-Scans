@@ -425,7 +425,7 @@ export function ws2Lines(r: Ws2Result): string[] {
     "📈 Open interest: " + (r.oi?.read ?? "UNAVAILABLE"),
     "🔥 Long squeeze: " + r.squeeze.long.stage + " · Short squeeze: " + r.squeeze.short.stage,
     "₿ " + r.btc.verdict,
-    ...(lv && r.side ? ["", "📐 LEVELS IF IT ACTIVATES (" + r.side + ", pullback entry)", "👉 Entry " + fmt(lv.entryLow) + " – " + fmt(lv.entryHigh), "❌ Stop " + fmt(lv.stop) + " (" + lv.stopAtr + " ATR past the swing)", ...lv.targets.map((t, i) => "🎯 TP" + (i + 1) + " " + fmt(t.price) + " · " + t.r + "R · " + t.source), "⚖️ Half at 1.5R, then stop to entry; rest at 2R. Weighted reward " + lv.weightedR + "R"] : []),
+    ...(lv && r.side ? ["", "📐 LEVELS IF IT ACTIVATES (" + r.side + ", pullback entry)", "👉 Entry " + fmt(lv.entryLow) + " – " + fmt(lv.entryHigh), "❌ Stop " + fmt(lv.stop) + " (" + lv.stopAtr + " ATR past the swing)", ...lv.targets.map((t, i) => { const rLabel = t.r + "R"; const source = (t.source ?? "").trim(); const reward = !source ? rLabel : source === rLabel || source.startsWith(rLabel + " ") || source.startsWith(rLabel + " ·") || source.startsWith(rLabel + "·") ? source : rLabel + " · " + source; return "🎯 TP" + (i + 1) + " " + fmt(t.price) + " · " + reward; }), "⚖️ Half at 1.5R, then stop to entry; rest at 2R. Weighted reward " + lv.weightedR + "R"] : []),
     "", "💰 Size: " + r.sizing,
     "", "⏳ WAIT FOR", ...r.activate.map(a => "• " + a),
     "⛔ INVALID IF", ...r.invalidate.slice(0, 3).map(a => "• " + a),
