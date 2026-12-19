@@ -50,14 +50,17 @@ export async function pollTelegram(userId: string, chatId: string, origin: strin
       // A reply to the "fill price" prompt becomes /entered SYMBOL price.
       const whalePrompt = message?.reply_to_message?.text?.match(/fill price for your ([A-Z0-9]{1,24}) (LONG|SHORT) whale trade/);
       const prompt = message?.reply_to_message?.text?.match(/fill price for ([A-Z0-9]{2,24}USDT)/);
-      if (whalePrompt && text && !text.startsWith("/")) text = "/wentered " + whalePrompt[1] + " " + whalePrompt[2] + " " + text.trim();
+      const ws2Prompt = message?.reply_to_message?.text?.match(/WS2 fill ([a-f0-9]{24}) ([pm])/);
+      if (ws2Prompt && text && !text.startsWith("/")) text = "/ws2enter " + ws2Prompt[1] + " " + ws2Prompt[2] + " " + text.trim();
+      else if (whalePrompt && text && !text.startsWith("/")) text = "/wentered " + whalePrompt[1] + " " + whalePrompt[2] + " " + text.trim();
       else if (prompt && text && !text.startsWith("/")) text = "/entered " + prompt[1] + " " + text.trim();
       if (callback) {
         await telegramCall(token, "answerCallbackQuery", { callback_query_id: callback.id });
         const [action, value, extra] = String(callback.data ?? "").split(":");
+        if (action === "ws2fill" && /^[a-f0-9]{24}$/.test(value) && ["p","m"].includes(extra)) { await telegramCall(token, "sendMessage", { chat_id: chatId, text: "WS2 fill " + value + " " + extra + "\nReply with your actual entry price (numbers only). Monitoring starts when this reply is processed.", reply_markup: { force_reply: true, input_field_placeholder: "Actual entry price" } }); continue; }
         if (action === "wenterat" && value) { await telegramCall(token, "sendMessage", { chat_id: chatId, text: "✏️ Reply to this message with your fill price for your " + value + " " + (extra === "SHORT" ? "SHORT" : "LONG") + " whale trade (numbers only).", reply_markup: { force_reply: true, input_field_placeholder: "fill price" } }); continue; }
         if (action === "enterat" && value) { await telegramCall(token, "sendMessage", { chat_id: chatId, text: "✏️ Reply to this message with your fill price for " + value + " (numbers only, e.g. 1.2335).", reply_markup: { force_reply: true, input_field_placeholder: "fill price" } }); continue; }
-        text = action === "tf" ? "/timeframe " + value : action === "risk" ? "/risk " + value : action === "analyse" ? "/analyse " + value : action === "entered" ? "/entered " + value : action === "skipped" ? "/skip " + value : action === "monitor" ? "/monitor " + value : action === "unmonitor" ? "/unmonitor " + value : action === "wexit" ? "/wexit " + value : action === "went" ? "/wentered " + value + " " + (extra ?? "") : action === "wwatch" ? "/wwatch " + value : action === "wread" ? "/wread " + value + " " + (extra ?? "") : action === "pos" ? "/positioning " + value + " " + (extra ?? "") : action === "rating" ? "/rating" + (value ? " " + value : "") : action === "rplan" ? "/rating " + value : "/" + action;
+        text = action === "ws2enter" ? "/ws2enter " + value + " " + extra : action === "ws2close" ? "/ws2close " + value : action === "tf" ? "/timeframe " + value : action === "risk" ? "/risk " + value : action === "analyse" ? "/analyse " + value : action === "entered" ? "/entered " + value : action === "skipped" ? "/skip " + value : action === "monitor" ? "/monitor " + value : action === "unmonitor" ? "/unmonitor " + value : action === "wexit" ? "/wexit " + value : action === "went" ? "/wentered " + value + " " + (extra ?? "") : action === "wwatch" ? "/wwatch " + value : action === "wread" ? "/wread " + value + " " + (extra ?? "") : action === "pos" ? "/positioning " + value + " " + (extra ?? "") : action === "rating" ? "/rating" + (value ? " " + value : "") : action === "rplan" ? "/rating " + value : "/" + action;
       }
       if (!text) continue;
       try { await handleCommand(userId, String(chatId), text, origin); processed++; }
@@ -67,3 +70,4 @@ export async function pollTelegram(userId: string, chatId: string, origin: strin
   } catch { return { processed, error: "Telegram command processing could not complete." }; }
   finally { if (env.DB) await env.DB.prepare("UPDATE telegram_runtime SET lease_until=0 WHERE id='bot'").run(); else memory().runtime.leaseUntil = 0; }
 }
+

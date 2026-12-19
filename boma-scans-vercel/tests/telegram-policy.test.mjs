@@ -24,3 +24,9 @@ test("Automatic non-report messages are not sent", () => {
   assert.equal(telegramDecision("whale:exit:SOL:LONG:1", inSol).send, false);
   assert.equal(telegramDecision("monitor:digest:1", loud).send, false);
 });
+
+
+test("Explicit entered WS2 trade alerts are permitted without re-enabling old monitors", () => {
+  assert.equal(telegramDecision("ws2:trade:" + "a".repeat(24) + "p:mid-0", quiet).send, true);
+  assert.equal(telegramDecision("ws2:trade:unregistered:mid-0", quiet).send, false);
+});

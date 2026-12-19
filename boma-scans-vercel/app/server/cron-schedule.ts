@@ -8,7 +8,7 @@ export type ScheduleState = { ok: boolean; at: number; error?: string; origin?: 
  * Registers the scheduler inside the owner's own Postgres (Supabase ships
  * pg_cron and pg_net): the database calls /api/cron/scan every 15 minutes
  * (ChatGPT v1.5 scanner -> Whale System 2 -> Telegram) and /api/cron/monitor
- * every 5 minutes (Telegram command polling). Whale System 2 keeps its own
+ * every 5 minutes (Telegram commands and owner-entered WS2 trade monitoring). Whale System 2 keeps its own
  * independent 15-minute schedule in app/server/ws2/schedule.ts.
  */
 export async function ensureSchedule(origin: string, force = false): Promise<ScheduleState | null> {
