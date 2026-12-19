@@ -192,8 +192,13 @@ function makeScannerRow(overrides = {}) {
     demo: false,
     entryChecks: [{ id: "structure", label: "Structure", required: true, status: "PASS", weight: 1, detail: "Confirmed" }],
     btcRelationship: { divergenceVerdict: "ACCEPT" },
+    takeProfits: [1, 2, 3, 4, 5].map(level => ({ level, price: 100 + level, available: true, rewardR: level, exitPct: 20 })),
     ...overrides,
   };
+}
+
+function seedSignalSet(records, signals, at = Date.now()) {
+  records.set(scannerHandoff.SCANNER_SIGNAL_SET_KEY, JSON.stringify({ at, signals }));
 }
 
 test("bridge formats WS2 agreement, scanner entry/stop/targets, and WS2 link", () => {
@@ -411,6 +416,7 @@ test("scanner pipeline reports completed non-entry and opposing analyses but not
   for (const reading of readings) {
     let deliveries = 0;
     const at = Date.now();
+    const records = new Map();
     const result = await pipeline.runWs2ScannerPipeline({ origin: "https://example.com", now: at }, {
       scanSignals: async () => ({ universe: 1, scanned: 1, skippedForTime: 0, signals: [makeScannerRow({ analyzedAt: at })], errors: [] }),
       analyseWithWs2: async () => { if (!reading) throw new Error("unavailable"); return reading; },
@@ -418,8 +424,8 @@ test("scanner pipeline reports completed non-entry and opposing analyses but not
       loadWs2Settings: async () => ({ equity: 10000 }),
       loadTelegramConfig: async () => ({ enabled: true, chatId: "12345" }),
       deliver: async (_cfg, events) => { deliveries += events.length; return { sent: events.length, filtered: 0, errors: [] }; },
-      readRecord: async () => null,
-      writeRecord: async () => {},
+      readRecord: async key => records.get(key) ?? null,
+      writeRecord: async (key, value) => { records.set(key, value); },
     });
     assert.equal(result.analysed.length, reading ? 1 : 0);
     assert.equal(result.sent, reading ? 1 : 0);
@@ -495,8 +501,12 @@ test("browser hand-off queues every discovered pair in one request and keeps pro
 test("scanner-discovered symbols populate the whale board and every completed analysis is delivered", async () => {
   const analysed = [], saved = [], sent = [];
   const candidates = [{ symbol: "SOLUSDT", side: "LONG" }, { symbol: "WIFUSDT", side: "SHORT" }, { symbol: "BTCUSDT", side: "LONG" }];
+  const records = new Map();
+  seedSignalSet(records, candidates);
   const result = await scannerHandoff.handoffScannerPairs(candidates, "https://example.com", {
     ws2Settings: async () => ({}),
+    readOwnerRecord: async key => records.get(key) ?? null,
+    writeOwnerRecord: async (key, value) => { records.set(key, value); },
     readWs2: async symbol => {
       analysed.push(symbol);
       return makeWs2({ symbol, side: symbol === "SOLUSDT" ? "LONG" : "SHORT", status: symbol === "WIFUSDT" ? "WATCHING" : "ENTRY READY" });
@@ -525,7 +535,11 @@ function scannerRoute(owner, run) {
       processScannerWhaleQueue: run,
       drainScannerWhaleQueue: run,
       readScannerWhaleQueue: async () => null,
+      readScannerSignalSet: async () => ({ at: Date.now(), signals: [{ symbol: "SOLUSDT", side: "LONG" }] }),
+      recentScannerSignalSet: scannerHandoff.recentScannerSignalSet,
+      intersectScannerSignals: scannerHandoff.intersectScannerSignals,
     };
+    if (id.endsWith("/ws2-scanner-pipeline")) return { refreshServerScannerSignals: async () => ({ at: Date.now(), signals: [], errors: [] }) };
     throw new Error("Unexpected route dependency: " + id);
   };
   mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, file);
@@ -586,8 +600,13 @@ test("automatic hand-off queues only scanner signals and leaves watching rows ou
   assert.deepEqual(scannerHandoff.scannerPairsFromRows(rows, 10_000, true, NOW).map(pair => pair.symbol), ["SOLUSDT", "WIFUSDT"]);
   const analysed = [];
   const sent = [];
-  const result = await scannerHandoff.handoffScannerPairs(scannerHandoff.scannerPairsFromRows(rows, 10_000, true, NOW), "https://example.com", {
+  const selected = scannerHandoff.scannerPairsFromRows(rows, 10_000, true, NOW);
+  const records = new Map();
+  seedSignalSet(records, selected);
+  const result = await scannerHandoff.handoffScannerPairs(selected, "https://example.com", {
     ws2Settings: async () => ({}),
+    readOwnerRecord: async key => records.get(key) ?? null,
+    writeOwnerRecord: async (key, value) => { records.set(key, value); },
     readWs2: async symbol => { analysed.push(symbol); return makeWs2({ symbol, status: "ENTRY READY", side: symbol === "WIFUSDT" ? "SHORT" : "LONG" }); },
     saveBoardRows: async () => {},
     logWs2: async () => {},
@@ -616,6 +635,7 @@ test("a later scan keeps earlier pending pairs queued without duplicating symbol
     { symbol: "CCCUSDT", side: "LONG" },
     { symbol: "DDDUSDT", side: "SHORT" },
   ];
+  seedSignalSet(records, firstScan);
   await scannerHandoff.enqueueScannerPairs(firstScan, "https://example.com", { persist: true, source: "browser" }, deps);
   const partial = await scannerHandoff.processScannerWhaleQueue("https://example.com", { budgetMs: 0, persist: true, send: true }, deps);
   assert.equal(partial.pending, 4);
@@ -628,6 +648,7 @@ test("a later scan keeps earlier pending pairs queued without duplicating symbol
     { symbol: "CCCUSDT", side: "SHORT" },
     { symbol: "EEEUSDT", side: "LONG" },
   ];
+  seedSignalSet(records, laterScan);
   const merged = await scannerHandoff.enqueueScannerPairs(laterScan, "https://example.com", { persist: true, source: "server" }, deps);
   assert.deepEqual(merged.pending.map(pair => pair.symbol), ["CCCUSDT", "EEEUSDT"]);
   assert.equal(merged.pending.find(pair => pair.symbol === "CCCUSDT").side, "SHORT");
@@ -692,6 +713,7 @@ test("queued scanner pairs continue on the server after the browser stops, and d
     writeOwnerRecord: async (key, value) => { records.set(key, value); },
   };
   const pairs = Array.from({ length: 5 }, (_, i) => ({ symbol: "COIN" + i + "USDT", side: "LONG" }));
+  seedSignalSet(records, pairs);
   await scannerHandoff.enqueueScannerPairs(pairs, "https://example.com", { persist: true }, deps);
   const first = await scannerHandoff.processScannerWhaleQueue("https://example.com", { budgetMs: 0, persist: true, send: true }, deps);
   assert.equal(first.pending, 5);
@@ -701,6 +723,7 @@ test("queued scanner pairs continue on the server after the browser stops, and d
   assert.equal(sends, 5);
   const dryRecords = new Map();
   let drySends = 0;
+  seedSignalSet(dryRecords, pairs.slice(0, 1));
   const dry = await scannerHandoff.handoffScannerPairs(pairs.slice(0, 1), "https://example.com", {
     ...deps,
     sendWs2Analyses: async () => { drySends++; return { sent: 1, errors: [], filtered: 0 }; },
@@ -709,5 +732,67 @@ test("queued scanner pairs continue on the server after the browser stops, and d
   }, { persist: false, send: false });
   assert.equal(dry.analysed.length, 1);
   assert.equal(drySends, 0);
-  assert.equal(dryRecords.size, 0);
+  assert.equal(dryRecords.size, 1);
+});
+
+test("recorded scanner signals require five available targets, and longs and shorts both qualify", () => {
+  const recommendations = loadTs("app/lib/chatgpt-scanner/recommendations.ts");
+  const legacy = loadTs("app/lib/recommendations.ts");
+  const longRow = makeScannerRow({ symbol: "SOLUSDT", direction: "LONG", bias: "LONG" });
+  const shortRow = makeScannerRow({ symbol: "WIFUSDT", direction: "SHORT", bias: "SHORT", entry: 1.42, stop: 1.49 });
+  const missingTarget = makeScannerRow({ symbol: "BTCUSDT", takeProfits: [1, 2, 3, 4, 5].map(level => ({ level, price: 100 + level, available: level !== 5 })) });
+  const shortLadder = makeScannerRow({ symbol: "ETHUSDT", takeProfits: [1, 2, 3].map(level => ({ level, price: 100 + level, available: true })) });
+  assert.deepEqual(recommendations.scannerSignalCandidates([longRow, shortRow, missingTarget, shortLadder], 10_000, true, NOW), [
+    { symbol: "SOLUSDT", side: "LONG" },
+    { symbol: "WIFUSDT", side: "SHORT" },
+  ]);
+  const plan = { status: "READY", timingReady: true, expiresAt: NOW + 600_000, confirmationTime: NOW - 60_000, trigger: 100, entryLow: 99, entryHigh: 101 };
+  const legacyRows = [longRow, shortRow, missingTarget, shortLadder].map(row => ({ ...row, trendFrames: 3, executionPlan: { ...plan, trigger: row.entry } }));
+  assert.deepEqual(legacy.scannerSignalCandidates(legacyRows, 10_000, true, NOW), [
+    { symbol: "SOLUSDT", side: "LONG" },
+    { symbol: "WIFUSDT", side: "SHORT" },
+  ]);
+});
+
+test("posted pairs outside the server scanner-signal set are not queued or sent", async () => {
+  const records = new Map();
+  const analysed = [];
+  let sends = 0;
+  const deps = {
+    ws2Settings: async () => ({}),
+    readWs2: async symbol => { analysed.push(symbol); return makeWs2({ symbol }); },
+    saveBoardRows: async () => {},
+    logWs2: async () => {},
+    sendWs2Analyses: async results => { sends += results.length; return { sent: results.length, errors: [], filtered: 0 }; },
+    readOwnerRecord: async key => records.get(key) ?? null,
+    writeOwnerRecord: async (key, value) => { records.set(key, value); },
+  };
+  seedSignalSet(records, [{ symbol: "SOLUSDT", side: "LONG" }]);
+  const stalePost = [
+    { symbol: "SOLUSDT", side: "LONG" },
+    { symbol: "BTCUSDT", side: "LONG" },
+    { symbol: "ETHUSDT", side: "SHORT" },
+  ];
+  const queued = await scannerHandoff.enqueueScannerPairs(stalePost, "https://example.com", { persist: true, source: "browser" }, deps);
+  assert.deepEqual(queued.pending.map(pair => pair.symbol), ["SOLUSDT"]);
+  const processed = await scannerHandoff.processScannerWhaleQueue("https://example.com", { persist: true, send: true }, deps);
+  assert.deepEqual(analysed, ["SOLUSDT"]);
+  assert.equal(sends, 1);
+  assert.equal(processed.pending, 0);
+});
+
+test("without a recent server signal set, posted pairs are not queued", async () => {
+  const records = new Map();
+  const deps = {
+    ws2Settings: async () => ({}),
+    readWs2: async symbol => makeWs2({ symbol }),
+    saveBoardRows: async () => {},
+    logWs2: async () => {},
+    sendWs2Analyses: async results => ({ sent: results.length, errors: [], filtered: 0 }),
+    readOwnerRecord: async key => records.get(key) ?? null,
+    writeOwnerRecord: async (key, value) => { records.set(key, value); },
+  };
+  const queued = await scannerHandoff.enqueueScannerPairs([{ symbol: "BTCUSDT", side: "LONG" }], "https://example.com", { persist: true, source: "browser" }, deps);
+  assert.equal(queued.pending.length, 0);
+  assert.match(queued.errors[0], /No recent server scanner-signal set/);
 });

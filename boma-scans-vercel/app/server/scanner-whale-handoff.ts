@@ -20,7 +20,11 @@ export type ScannerWhaleQueue = {
 
 export const SCANNER_WHALE_QUEUE_KEY = "scanner-whale-queue";
 export const SCANNER_WHALE_LAST_RUN_KEY = "scanner-whale-last-run";
+export const SCANNER_SIGNAL_SET_KEY = "scanner-signal-set";
+export const SCANNER_SIGNAL_SET_MAX_AGE_MS = 20 * 60_000;
 const MAX_CANDIDATES = 400;
+
+export type ScannerSignalSet = { at: number; signals: ScannerWhaleCandidate[] };
 
 export function parseScannerWhaleCandidates(value: unknown): ScannerWhaleCandidate[] | null {
   if (!Array.isArray(value) || !value.length || value.length > MAX_CANDIDATES) return null;
@@ -72,6 +76,28 @@ export async function readScannerWhaleQueue(deps: Pick<HandoffDeps, "readOwnerRe
   catch { return null; }
 }
 
+export async function readScannerSignalSet(deps: Pick<HandoffDeps, "readOwnerRecord"> = DEFAULT_DEPS): Promise<ScannerSignalSet | null> {
+  try {
+    const parsed = JSON.parse((await deps.readOwnerRecord(SCANNER_SIGNAL_SET_KEY)) ?? "null") as ScannerSignalSet | null;
+    if (!parsed || !Number.isFinite(parsed.at) || !Array.isArray(parsed.signals)) return null;
+    return parsed;
+  } catch { return null; }
+}
+
+export async function writeScannerSignalSet(signals: ScannerWhaleCandidate[], at: number, deps: Pick<HandoffDeps, "writeOwnerRecord"> = DEFAULT_DEPS) {
+  await deps.writeOwnerRecord(SCANNER_SIGNAL_SET_KEY, JSON.stringify({ at, signals } satisfies ScannerSignalSet));
+}
+
+export function recentScannerSignalSet(set: ScannerSignalSet | null, now = Date.now()) {
+  if (!set || now - set.at > SCANNER_SIGNAL_SET_MAX_AGE_MS || set.at > now + 60_000) return null;
+  return set;
+}
+
+export function intersectScannerSignals(posted: ScannerWhaleCandidate[], allowed: ScannerWhaleCandidate[]) {
+  const allowedKeys = new Set(allowed.map(candidate => candidate.symbol + ":" + candidate.side));
+  return posted.filter(candidate => allowedKeys.has(candidate.symbol + ":" + candidate.side));
+}
+
 async function writeQueue(queue: ScannerWhaleQueue, deps: HandoffDeps, persist: boolean) {
   if (!persist) return;
   await deps.writeOwnerRecord(SCANNER_WHALE_QUEUE_KEY, JSON.stringify(queue)).catch(() => undefined);
@@ -101,6 +127,11 @@ export async function enqueueScannerPairs(
   deps: HandoffDeps = DEFAULT_DEPS,
 ): Promise<ScannerWhaleQueue> {
   const persist = options.persist !== false;
+  const signalSet = recentScannerSignalSet(await readScannerSignalSet(deps));
+  if (!signalSet) {
+    return { at: Date.now(), source: options.source ?? "scanner", origin, signalOnly: true, requested: [], pending: [], analysed: [], sent: 0, errors: ["No recent server scanner-signal set; posted pairs were not queued."] };
+  }
+  candidates = intersectScannerSignals(candidates, signalSet.signals);
   const previous = persist ? await readScannerWhaleQueue(deps) : null;
   const current = previous?.signalOnly === true ? previous : null;
   const allowed = new Set(candidates.map(candidate => candidate.symbol));
@@ -149,6 +180,17 @@ export async function processScannerWhaleQueue(
     await writeQueue(queue, deps, persist);
     return emptyReport();
   }
+  const signalSet = recentScannerSignalSet(await readScannerSignalSet(deps));
+  if (!signalSet) {
+    queue.pending = [];
+    queue.errors = [...queue.errors, "Dropped queued pairs because no recent server scanner-signal set exists."].slice(-20);
+    await writeQueue(queue, deps, persist);
+    return emptyReport();
+  }
+  const before = queue.pending.length;
+  queue.pending = intersectScannerSignals(queue.pending, signalSet.signals);
+  queue.requested = intersectScannerSignals(queue.requested, signalSet.signals);
+  if (queue.pending.length !== before) queue.errors = [...queue.errors, "Dropped queued pairs that are not in the latest scanner-signal set."].slice(-20);
   const settings = await deps.ws2Settings();
   const analysedNow: Ws2Rated[] = [];
   const errors: string[] = [];

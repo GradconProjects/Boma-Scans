@@ -124,9 +124,14 @@ export function getMediumRiskShortlist(
   }));
 }
 
+/** Same recorded-signal checks as reconcileSignals: sized, leveraged, and five available targets. */
+export function isRecordedScannerSignal(pick: MediumRiskRecommendation) {
+  return pick.quantity > 0 && pick.leverage > 0 && pick.row.takeProfits.length === 5 && pick.row.takeProfits.every((target) => target.available);
+}
+
 /** Scanner signals are the qualified entry-ready setups recorded by the signal list, longs and shorts alike. */
 export function scannerSignalCandidates(rows: ScannerRow[], accountEquity: number, live: boolean, now = Date.now()) {
   return getMediumRiskShortlist(rows, accountEquity, live, Math.max(rows.length, 1), now)
-    .filter((pick) => pick.row.direction === "LONG" || pick.row.direction === "SHORT")
+    .filter((pick) => isRecordedScannerSignal(pick) && (pick.row.direction === "LONG" || pick.row.direction === "SHORT"))
     .map((pick) => ({ symbol: pick.row.symbol, side: pick.row.direction as "LONG" | "SHORT" }));
 }
