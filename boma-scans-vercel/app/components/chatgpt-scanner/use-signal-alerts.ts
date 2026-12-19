@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { submitScannerPairs } from "@/app/lib/chatgpt-scanner/whale-handoff";
 import { toast } from "sonner";
 import type { ScannerRow } from "@/app/lib/chatgpt-scanner/market";
 import { getMediumRiskShortlist } from "@/app/lib/chatgpt-scanner/recommendations";
@@ -11,9 +10,6 @@ export function useSignalAlerts({rows, equity, live, scanAt, scope, now, onOpen}
   rows: ScannerRow[]; equity: number; live: boolean; scanAt: number | null;
   scope: string; now: number; onOpen: () => void;
 }) {
-  const [whaleHandoffStatus, setWhaleHandoffStatus] = useState("");
-  const handoffRef = useRef({ generation: "", seen: new Set<string>(), analysed: 0, sent: 0, excluded: 0 });
-  const handoffQueue = useRef(Promise.resolve());
   const [ledger, setLedger] = useState<SignalLedger>(emptySignalLedger);
   const ledgerRef = useRef<SignalLedger>(emptySignalLedger());
   const [storageReady, setStorageReady] = useState(false);
@@ -78,36 +74,6 @@ export function useSignalAlerts({rows, equity, live, scanAt, scope, now, onOpen}
     return () => window.clearTimeout(timer);
   }, [storageReady, live, scanAt, picks, scope, now, soundEnabled, volume, saveLedger, onOpen]);
 
-  useEffect(() => {
-    if (!storageReady || !live || !scanAt || now < scanAt) return;
-    const generation = scope + ":" + scanAt;
-    if (handoffRef.current.generation !== generation) handoffRef.current = { generation, seen: new Set(), analysed: 0, sent: 0, excluded: 0 };
-    const pending = picks.map(pick => ({ symbol: pick.row.symbol, side: pick.row.bias }))
-      .filter((candidate): candidate is { symbol: string; side: "LONG" | "SHORT" } => candidate.side === "LONG" || candidate.side === "SHORT")
-      .filter(candidate => !handoffRef.current.seen.has(candidate.symbol + ":" + candidate.side));
-    if (!pending.length) {
-      if (!handoffRef.current.seen.size) {
-        const timer = window.setTimeout(() => setWhaleHandoffStatus("No qualified entry-ready scanner pairs to send to Whale System 2."), 0);
-        return () => window.clearTimeout(timer);
-      }
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      for (const candidate of pending) handoffRef.current.seen.add(candidate.symbol + ":" + candidate.side);
-      setWhaleHandoffStatus("Sending " + pending.length + " scanner pair(s) to Whale System 2...");
-      handoffQueue.current = handoffQueue.current.then(async () => {
-        if (handoffRef.current.generation !== generation) return;
-        const result = await submitScannerPairs(pending);
-        if (handoffRef.current.generation !== generation) return;
-        const state = handoffRef.current;
-        state.analysed += result.analysed; state.sent += result.sent; state.excluded += result.excluded;
-        setWhaleHandoffStatus("Whale analysed " + state.analysed + " | Telegram sent " + state.sent + " | Non-entry/opposing results " + state.excluded +
-          (result.errors.length ? " | " + result.errors.join(" ") : ""));
-      });
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [storageReady, live, scanAt, scope, now, picks]);
-
   async function enableSound() {
     try {
       const AudioConstructor = window.AudioContext ?? (window as Window & {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
@@ -143,7 +109,7 @@ export function useSignalAlerts({rows, equity, live, scanAt, scope, now, onOpen}
     saveLedger({...ledgerRef.current, notifications: ledgerRef.current.notifications.map(item => (!id || item.id === id) && !item.readAt ? {...item, readAt} : item)});
   }
 
-  return {whaleHandoffStatus, picks, notifications: ledger.notifications, unread: ledger.notifications.filter(item => !item.readAt).length,
+  return {picks, notifications: ledger.notifications, unread: ledger.notifications.filter(item => !item.readAt).length,
     soundEnabled, soundReady, soundError, volume, setVolume, toggleSound, testSound: enableSound,
     markRead, storageReady, storageError};
 }

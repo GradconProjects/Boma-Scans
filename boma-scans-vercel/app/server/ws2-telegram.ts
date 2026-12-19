@@ -4,14 +4,14 @@ import { deliverEvents, telegramConfig } from "@/app/server/telegram-delivery";
 
 export type Ws2Delivery = { sent: number; filtered: number; errors: string[]; skipped?: number };
 
-/** Only confirmed ENTRY READY readings with a direction may be sent. */
+/** Completed whale analyses are reports; their verdict is not an instruction to enter. */
 export async function sendWs2Analyses(
   results: Ws2Rated[],
   origin: string,
   source: "manual" | "automatic" | "scanner",
   deps = { telegramConfig, deliverEvents, ws2RatedLines },
 ): Promise<Ws2Delivery> {
-  const entries = results.filter(result => result.status === "ENTRY READY" && (result.side === "LONG" || result.side === "SHORT"));
+  const entries = results;
   const skipped = results.length - entries.length;
   if (!entries.length) return { sent: 0, filtered: 0, errors: [], skipped };
   try {

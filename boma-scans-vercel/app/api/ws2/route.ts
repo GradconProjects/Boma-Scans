@@ -1,3 +1,4 @@
+import { readOwnerRecord } from "@/app/server/telegram-delivery";
 import { sendWs2Analyses } from "@/app/server/ws2-telegram";
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerUser } from "@/app/server/owner-auth";
@@ -16,9 +17,11 @@ export async function GET(request: NextRequest) {
   const user = await getOwnerUser(); if (!user) return reply({ error: "Sign in at /login." }, 401);
   const schedule = await ensureWs2Schedule(request.nextUrl.origin).catch(() => null);
   await scoreWs2Log(3).catch(() => 0);
+  let scannerHandoff = null;
+  try { scannerHandoff = JSON.parse((await readOwnerRecord("scanner-whale-last-run")) ?? "null"); } catch { /* diagnostics only */ }
   const log = await ws2Log(); const now = Date.now();
   const { pairStats: _pairs, ...calibration } = WS2_CALIBRATION; void _pairs;
-  return reply({ version: WS2_CALIBRATION.version, calibration, comparison: WS2_COMPARISON, settings: await ws2Settings(), log: log.slice(-120).reverse(), board: Object.values(await ws2Board()).sort((a, b) => (b.scores.opportunity ?? 0) - (a.scores.opportunity ?? 0)), performance: [7, 30, 90].map(d => summarise(log, d, now)), sources: WS2_SOURCES, weights: WS2_WEIGHTS, thresholds: WS2_THRESHOLDS, schedule });
+  return reply({ version: WS2_CALIBRATION.version, calibration, comparison: WS2_COMPARISON, settings: await ws2Settings(), log: log.slice(-120).reverse(), board: Object.values(await ws2Board()).sort((a, b) => (b.scores.opportunity ?? 0) - (a.scores.opportunity ?? 0)), performance: [7, 30, 90].map(d => summarise(log, d, now)), sources: WS2_SOURCES, weights: WS2_WEIGHTS, thresholds: WS2_THRESHOLDS, schedule, scannerHandoff });
 }
 export async function POST(request: NextRequest) {
   const user = await getOwnerUser(); if (!user) return reply({ error: "Sign in at /login." }, 401);

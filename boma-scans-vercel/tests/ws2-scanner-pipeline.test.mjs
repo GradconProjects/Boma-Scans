@@ -312,7 +312,7 @@ test("dryRun analyses with WS2 and produces Telegram message without sending or 
 const whaleDelivery = loadTs("app/server/ws2-telegram.ts");
 
 for (const source of ["manual", "automatic"]) {
-  test(source + " whale analysis sends every entry-ready pair and excludes non-entry verdicts", async () => {
+  test(source + " whale analysis sends every completed result with its real verdict", async () => {
     const events = [];
     const result = await whaleDelivery.sendWs2Analyses([
       makeWs2(),
@@ -327,23 +327,23 @@ for (const source of ["manual", "automatic"]) {
         return { sent: batch.length, errors: [], filtered: 0 };
       },
     });
-    assert.equal(result.sent, 2);
-    assert.equal(result.skipped, 5);
-    assert.deepEqual(events.map(event => event.symbol), ["SOLUSDT", "WIFUSDT"]);
+    assert.equal(result.sent, 7);
+    assert.equal(result.skipped, 0);
+    assert.equal(events.length, 7);
     for (const event of events) {
       assert.equal(policy.telegramDecision(event.key, { mode: "ENTRIES_ONLY", enteredCoins: [] }).send, true);
-      assert.match(event.lines.join("\n"), /ENTRY READY/);
+      assert.match(event.lines.join("\n"), /Whale analysis report/);
     }
   });
 }
 
-test("non-entry whale readings never load Telegram configuration or send messages", async () => {
+test("non-entry whale readings are delivered as clearly labelled reports", async () => {
   const result = await whaleDelivery.sendWs2Analyses([makeWs2({ status: "NO TRADE" })], "https://example.com", "manual", {
-    telegramConfig: async () => { throw new Error("must not be called"); },
+    telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    ws2RatedLines: reading => [reading.status],
+    deliverEvents: async (_config, events) => { assert.match(events[0].lines.join("\n"), /NO TRADE/); return { sent: 1, filtered: 0, errors: [] }; },
   });
-  assert.equal(result.sent, 0);
-  assert.equal(result.skipped, 1);
-  assert.deepEqual(result.errors, []);
+  assert.equal(result.sent, 1); assert.equal(result.skipped, 0); assert.deepEqual(result.errors, []);
 });
 
 test("disabled Telegram and delivery errors are reported without losing the analysis", async () => {
@@ -360,7 +360,7 @@ test("disabled Telegram and delivery errors are reported without losing the anal
   assert.doesNotMatch(failed.errors.join(" "), /private-token/);
 });
 
-test("scanner pipeline retains non-entry analyses but never pushes them", async () => {
+test("scanner pipeline reports completed non-entry and opposing analyses but not failed analysis", async () => {
   const readings = [makeWs2({ status: "NO TRADE" }), makeWs2({ side: "SHORT" }), null];
   for (const reading of readings) {
     let deliveries = 0;
@@ -375,8 +375,8 @@ test("scanner pipeline retains non-entry analyses but never pushes them", async 
       writeRecord: async () => {},
     });
     assert.equal(result.analysed.length, 1);
-    assert.equal(result.sent, 0);
-    assert.equal(deliveries, 0);
+    assert.equal(result.sent, reading ? 1 : 0);
+    assert.equal(deliveries, reading ? 1 : 0);
   }
 });
 
@@ -437,7 +437,7 @@ test("browser hand-off batches the actual discovered pairs and reports errors", 
   assert.equal(rejected.sent, 0); assert.match(rejected.errors[0], /Sign in/);
 });
 
-test("scanner-discovered symbols populate the whale board before entry-only delivery", async () => {
+test("scanner-discovered symbols populate the whale board and every completed analysis is delivered", async () => {
   const analysed = [], saved = [], sent = [];
   const candidates = [{ symbol: "SOLUSDT", side: "LONG" }, { symbol: "WIFUSDT", side: "SHORT" }, { symbol: "BTCUSDT", side: "LONG" }];
   const result = await scannerHandoff.handoffScannerPairs(candidates, "https://example.com", {
@@ -451,8 +451,8 @@ test("scanner-discovered symbols populate the whale board before entry-only deli
     sendWs2Analyses: async results => { assert.equal(saved.length, 3); sent.push(...results); return { sent: results.length, errors: [], filtered: 0 }; },
   });
   assert.deepEqual(analysed.sort(), candidates.map(c => c.symbol).sort());
-  assert.equal(result.analysed.length, 3); assert.equal(result.excluded, 2);
-  assert.deepEqual(sent.map(r => r.symbol), ["SOLUSDT"]); assert.equal(result.sent, 1);
+  assert.equal(result.analysed.length, 3); assert.equal(result.excluded, 0);
+  assert.deepEqual(sent.map(r => r.symbol).sort(), ["BTCUSDT", "SOLUSDT", "WIFUSDT"]); assert.equal(result.sent, 3);
   assert.equal(scannerHandoff.parseScannerWhaleCandidates([{ symbol: "bad", side: "LONG" }]), null);
   assert.equal(scannerHandoff.parseScannerWhaleCandidates(Array(7).fill(candidates[0])), null);
 });
@@ -483,4 +483,31 @@ test("scanner hand-off route requires owner authentication, same origin and vali
   assert.equal(runs, 0);
   const response = await route.POST(request("https://example.com", pairs));
   assert.equal(response.status, 200); assert.equal((await response.json()).sent, 1); assert.equal(runs, 1);
+});
+
+
+test("all live scanner rows reach whales without shortlist, risk-sizing or entry gates", async () => {
+  const rows = [
+    { symbol: "SOLUSDT", bias: "LONG", demo: false, decision: "WATCH", entryReady: false },
+    { symbol: "WIFUSDT", bias: "SHORT", demo: false, decision: "SKIP", riskBand: "HIGH", rr: 0.2 },
+    { symbol: "BTCUSDT", bias: "LONG", demo: true },
+  ];
+  const pairs = browserHandoff.scannerPairsForWhales(rows);
+  assert.deepEqual(pairs, [{ symbol: "SOLUSDT", side: "LONG" }, { symbol: "WIFUSDT", side: "SHORT" }]);
+  const progress = [];
+  const result = await browserHandoff.submitScannerPairs(pairs, async (_url, options) => {
+    const { candidates } = JSON.parse(options.body);
+    return Response.json({ analysed: candidates, approved: 0, excluded: candidates.length, sent: 0, errors: [] });
+  }, { onProgress: p => progress.push(p) });
+  assert.equal(result.analysed, 2); assert.equal(result.sent, 0); assert.equal(progress.length, 1);
+  let calls = 0;
+  const cancelled = await browserHandoff.submitScannerPairs(pairs, async () => { calls++; }, { isCurrent: () => false });
+  assert.equal(calls, 0); assert.equal(cancelled.sent, 0);
+});
+
+test("authentication failures stop scanner hand-off rather than silently retrying every batch", async () => {
+  let calls = 0;
+  const pairs = Array.from({ length: 12 }, (_, i) => ({ symbol: "COIN" + i + "USDT", side: "LONG" }));
+  const result = await browserHandoff.submitScannerPairs(pairs, async () => { calls++; return Response.json({ error: "Sign in" }, { status: 401 }); });
+  assert.equal(calls, 1); assert.equal(result.analysed, 0); assert.match(result.errors[0], /Sign in/);
 });
