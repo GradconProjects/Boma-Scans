@@ -83,8 +83,10 @@ Thresholds live in `WS2_THRESHOLDS` and weights in `WS2_WEIGHTS` in `app/lib/ws2
 
 - Pullback entry around the 1h EMA20; market entry recalculated from the current price with its own stop, targets and size. The two plans stay separate.
 - Stop: past the latest confirmed 1h swing plus 1.0× the 1-hour ATR.
-- Profit ladder: take half at 1.5R and move the stop to entry; close the rest at 2R. No extra targets are invented to fill slots.
-- Size keeps cash risk between 30 and 50 USDT, from the stop distance, fees and slippage. Leverage sets margin only. The estimated liquidation price must sit beyond the stop.
+- Profit ladder (STRUCTURE_ATR_V2): up to three confirmed 1h/4h/daily swing objectives, ordered in the trade direction. Each must clear a 1.5x estimated fee/slippage buffer and lie within both the last 24 closed hourly candles' high-low range and six hourly ATRs. These bounds are heuristics, not a forecast or backtested profitability claim. No synthetic R-multiple targets fill missing slots.
+- Close allocations: one target 100%; two targets 50/50%; three targets 50/30/20%. The current structural plan retains its original stop. Saved legacy R_LADDER_V1 records retain their recorded 1.5R/2R targets and move-to-entry rule.
+- Telegram and site cards show entry, stop and TP prices prominently first. Percentage moves, actual R multiples, allocations, chart source and liquidation checks sit below the levels, with other analysis after both plan blocks.
+- Size keeps cash risk between 30 and 50 USDT, from the stop distance, fees and slippage. Leverage sets margin only. The isolated-margin liquidation estimate uses a stated 0.5% maintenance-margin assumption and no added collateral; it must sit at least half an hourly ATR beyond the stop. This is not the account's actual exchange liquidation price; margin mode, tier and fees matter. Reference: https://www.bybit.com/en/help-center/article/UTA-Trading-Rules-Liquidation-Process.
 - Historical ratings were calibrated on the previous target policy and do not validate this ladder.
 
 ## Data sources
@@ -220,3 +222,4 @@ System 2 is a general engine. No coin has special rules; NEAR is only the regres
 3. For each component, compare outcomes with it removed (ablation). Drop or down-weight components that add nothing.
 4. Change `WS2_WEIGHTS` / `WS2_THRESHOLDS`, bump `WS2_VERSION`, and keep the old log entries untouched so versions can be compared.
 5. Only after that, consider fitting a probability model (logistic or isotonic) and replacing the UNCALIBRATED label.
+

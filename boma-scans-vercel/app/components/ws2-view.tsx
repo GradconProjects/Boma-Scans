@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fmt, type Levels } from "@/app/lib/ws2/engine";
-import { targetRewardText } from "@/app/lib/ws2/entry-plan-lines";
+import { targetMovePct } from "@/app/lib/ws2/entry-plan-lines";
 import { spanWords, type Ws2Calibration, type Ws2Rated as Ws2Result } from "@/app/lib/ws2/rating";
 import type { Ws2LogEntry, Ws2Performance } from "@/app/lib/ws2/outcomes";
 import type { Ws2Source } from "@/app/lib/ws2/registry";
@@ -25,14 +25,24 @@ function Group({ icon, title, verdict, lines }: { icon: string; title: string; v
   return <div className="rounded-xl border border-white/[0.08] bg-slate-950/60 p-3"><p className="text-sm font-bold text-white">{icon} {title}</p><p className="mt-1 text-sm font-semibold text-violet-100">{verdict}</p><ul className="mt-2 space-y-1 text-xs leading-5 text-slate-300">{lines.map(l => <li key={l}>• {l}</li>)}</ul></div>;
 }
 function LevelsCard({ title, lv, side, note, rating }: { title: string; lv: Levels; side: string; note: string; rating?: number | null }) {
-  return <div className="rounded-xl border border-white/[0.08] bg-slate-950/60 p-3 text-xs leading-5">
-    <p className="text-sm font-bold text-white">{title}</p><p className="text-slate-400">{note}</p>
-    <p className="mt-2 font-mono text-slate-100">👉 Entry {fmt(lv.entryLow)} – {fmt(lv.entryHigh)}</p>
-    <p className="font-mono text-rose-300">❌ Stop {fmt(lv.stop)} ({lv.stopAtr} ATR, {(Math.abs(lv.entry - lv.stop) / lv.entry * 100).toFixed(2)}%)</p>
-    {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-fuchsia-200">🎯 TP{i + 1} {fmt(t.price)} · {targetRewardText(t)}{t.exitPct !== undefined ? " | close " + t.exitPct.toFixed(1) + "%" : ""}</p>)}
-    <p className="mt-1 text-slate-300">⚖️ Weighted reward {lv.weightedR}R across the available targets. This is a planned scenario, not an expected return.</p>
-    <p className="mt-2 text-amber-100">💰 If it activates ({side}): risk {usd(lv.size.riskUsd)} → quantity {lv.size.qty.toFixed(3)} · notional {usd(lv.size.notional)} · margin {usd(lv.size.margin)} · est. liquidation {fmt(lv.size.estLiquidation)} {lv.size.liquidationSafe ? "(safely beyond the stop)" : "⚠️ too close to the stop: lower the leverage"}</p>
-    <p className="mt-1 text-cyan-100">🎓 Calibrated rating: {rating ? rating + "/10" : "missing"}</p>
+  return <div className="rounded-2xl border border-cyan-300/20 bg-slate-950/70 p-4 leading-6">
+    <h3 className="mb-4 text-base font-bold text-white">{title}</h3>
+    <div className="space-y-3">
+      <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 p-3"><p className="text-xs font-bold text-cyan-200">👉 ENTRY ZONE</p><p className="mt-1 font-mono text-xl font-bold text-white">{fmt(lv.entryLow)} – {fmt(lv.entryHigh)}</p></div>
+      <div className="rounded-xl border border-rose-400/30 bg-rose-400/10 p-3"><p className="text-xs font-bold text-rose-200">❌ STOP LOSS</p><p className="mt-1 font-mono text-xl font-bold text-white">{fmt(lv.stop)}</p></div>
+      {lv.targets.map((target, i) => <div key={target.price} className="flex justify-between rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-3"><span className="font-bold text-emerald-200">🎯 TP{i + 1}</span><span className="font-mono text-xl font-bold text-white">{fmt(target.price)}</span></div>)}
+      {!lv.targets.length && <p className="text-sm text-amber-200">No confirmed nearby targets. Wait; no ladder is invented.</p>}
+    </div>
+    <div className="mt-5 space-y-3 border-t border-white/15 pt-4 text-xs text-slate-300">
+      <p className="font-bold text-cyan-100">PLAN DETAILS</p><p>{note}</p><p>Reference entry: {fmt(lv.entry)}. Moves and R are gross, before fees; actual fills change them.</p>
+      {lv.targets.map((target, i) => <p key={target.price}>TP{i + 1}: +{targetMovePct(side === "SHORT" ? "SHORT" : "LONG", lv.entry, target.price).toFixed(2)}% · {(Math.abs(target.price - lv.entry) / Math.abs(lv.entry - lv.stop)).toFixed(2)}R · close {target.exitPct?.toFixed(1) ?? "unspecified"}%<br/><span className="text-slate-400">{target.source}</span></p>)}
+      <p>Stop distance: {(Math.abs(lv.entry - lv.stop) / lv.entry * 100).toFixed(2)}% · {lv.stopAtr} ATR</p>
+      <p>Planned weighted reward: {lv.weightedR}R. Scenario only; not an expected return.</p>
+      <p>Risk {usd(lv.size.riskUsd)} · quantity {lv.size.qty.toFixed(3)}<br/>Notional {usd(lv.size.notional)} · margin {usd(lv.size.margin)}</p>
+      <p className={lv.size.liquidationSafe ? "text-emerald-200" : "rounded-lg bg-rose-400/10 p-2 text-rose-200"}>🛡 Estimated liquidation {fmt(lv.size.estLiquidation)}<br/>{lv.size.liquidationSafe ? "Estimate is beyond the stop with a volatility buffer." : "WARNING: liquidation may occur before the stop or the buffer is too small. Lower leverage."}</p>
+      <p className="text-slate-400">Isolated-margin estimate, 0.5% maintenance margin, no extra collateral. Confirm the actual exchange liquidation and margin mode.</p>
+      <p className="text-cyan-100">🎓 Calibrated rating: {rating ? rating + "/10" : "missing"}</p>
+    </div>
   </div>;
 }
 
@@ -42,9 +52,14 @@ function ResultView({ r }: { r: Ws2Result }) {
     <div className={"rounded-2xl border-2 p-4 " + statusTone(r.status)}>
       <p className="text-xs font-bold uppercase tracking-widest opacity-80">{r.coin} · {r.symbol} · {r.price ? fmt(r.price) : "no price"} · {melbourne(r.at)}</p>
       <p className="mt-1 text-2xl font-black">{r.status}{r.side ? <span className={r.side === "LONG" ? " text-emerald-300" : " text-rose-300"}> · bias {r.side}</span> : ""}</p>
+    </div>
+    {r.side && (r.levels.pullback || r.levels.market) && <div className="grid gap-3 lg:grid-cols-2">
+      {r.levels.pullback && <LevelsCard title={"Pullback entry (" + r.side + ")"} lv={r.levels.pullback} side={r.side} rating={r.side ? r.calibration.ratings[r.side].pullback?.rating ?? null : null} note="Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."/>}
+      {r.levels.market && <LevelsCard title={"Market entry now (" + r.side + ")"} lv={r.levels.market} side={r.side} rating={r.side ? r.calibration.ratings[r.side].market?.rating ?? null : null} note="Recalculated from the current price with its own stop and targets. Only for ENTRY READY."/>}
+    </div>}
+    <h3 className="pt-3 text-sm font-bold tracking-wide text-cyan-100">SUPPORTING ANALYSIS</h3>
       <p className="mt-1 text-base font-semibold leading-6">✅ What to do: {r.headline}</p>
       <p className="mt-2 text-sm leading-6">💰 Position size: {r.sizing}</p>
-    </div>
     <div className={"rounded-2xl border-2 p-4 " + (r.calibration.flags.length ? "border-amber-300/50 bg-amber-300/[0.06]" : "border-cyan-300/40 bg-cyan-300/[0.06]")}>
       <p className="text-xs font-bold uppercase tracking-widest text-cyan-200">🎓 Calibrated rating and track record</p>
       {r.calibration.lead && r.side ? <>
@@ -100,10 +115,6 @@ function ResultView({ r }: { r: Ws2Result }) {
         <ul className="mt-1 space-y-0.5 text-xs text-slate-300">{r.exhaustion.parts.map(p => <li key={p}>• {p}</li>)}</ul>
       </div>
     </div>
-    {r.side && (r.levels.pullback || r.levels.market) && <div className="grid gap-3 lg:grid-cols-2">
-      {r.levels.pullback && <LevelsCard title={"Pullback entry (" + r.side + ")"} lv={r.levels.pullback} side={r.side} rating={r.side ? r.calibration.ratings[r.side].pullback?.rating ?? null : null} note="Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."/>}
-      {r.levels.market && <LevelsCard title={"Market entry now (" + r.side + ")"} lv={r.levels.market} side={r.side} rating={r.side ? r.calibration.ratings[r.side].market?.rating ?? null : null} note="Recalculated from the current price with its own stop and targets. Only for ENTRY READY."/>}
-    </div>}
     <details className="rounded-2xl border border-white/[0.08] bg-slate-950/50 p-4 text-sm">
       <summary className="cursor-pointer font-semibold text-white">🔍 Score breakdown: every component, its weight and raw values</summary>
       <table className="mt-3 w-full text-xs"><thead><tr className="text-left text-slate-500"><th className="pr-2 font-medium">Component</th><th className="pr-2 text-right font-medium">Weight</th><th className="pr-2 text-right font-medium">Bull pts</th><th className="pr-2 text-right font-medium">Bear pts</th><th className="font-medium">Read</th></tr></thead>
@@ -300,3 +311,4 @@ export function Ws2View() {
     </section>}
   </main>;
 }
+

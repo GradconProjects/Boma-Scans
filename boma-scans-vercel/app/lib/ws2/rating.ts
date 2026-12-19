@@ -55,7 +55,7 @@ export function applyCalibration(r: Ws2Result, cal: Ws2Calibration, weekdays?: W
   if (changedTargets) flags.push("Target ladder changed: the displayed model ratings and historical win rates belong to the previous target policy. They do not validate these new targets.");
   const leadPlain = lead && r.side ? "Rating " + lead.rating + "/10 for this " + r.side + ". In the newest 40% of the " + spanWords(cal) + " test, which the model never saw, " + lead.n.toLocaleString("en-AU") + " setups with this rating finished in profit " + Math.round(lead.won * 100) + "% of the time and averaged " + sign(lead.avgNetR) + "R after fees (±" + lead.se.toFixed(2) + ")." : "No side leads, so there is no setup to rate.";
   const summary = "CALIBRATED on " + cal.samples.toLocaleString("en-AU") + " replayed readings from " + cal.pairs + " Bybit crypto pairs, " + cal.from + " to " + cal.to + ". What the test showed: the rating reliably separates bad setups from better ones, but no group of setups made money after fees. Use this system to avoid bad trades; it has not shown a profit edge.";
-  const out: Ws2Rated = { ...r, version: cal.version + (changedTargets ? "-r-ladder-v1" : ""), scoreNote: summary, calibration: { weekday, ratings, lead, leadPlain, pair, lowRating, flags, summary } };
+  const out: Ws2Rated = { ...r, version: cal.version + (changedTargets ? "-" + changedTargets.toLowerCase().replaceAll("_", "-") : ""), scoreNote: summary, calibration: { weekday, ratings, lead, leadPlain, pair, lowRating, flags, summary } };
   // Nothing is blocked or held. Each concern is a flag with a one-sentence reason; the engine's own status stands.
   if (lead && r.side && r.status === "ENTRY READY") out.headline = r.headline + " Rating " + lead.rating + "/10: similar setups averaged " + sign(lead.avgNetR) + "R after fees in the test, so this is a fair entry, not a proven edge.";
   if (flags.length) out.headline += " " + flags.length + " flag" + (flags.length === 1 ? "" : "s") + " below.";
@@ -68,3 +68,4 @@ export function ratingLines(r: Ws2Rated): string[] {
   const c = r.calibration; if (!c.lead || !r.side) return ["🎓 Calibrated: no side leads, nothing to rate."];
   return ["🎓 CALIBRATED RATING: " + c.lead.rating + "/10" + (c.lowRating ? " · LOW" : ""), c.leadPlain, ...(c.weekday ? ["📅 " + c.weekday.note] : []), ...(c.flags.length ? ["🚩 FLAGS (information only, nothing is blocked)", ...c.flags] : []), ...(c.pair && c.pair.ratedSetups >= 20 && c.pair.avgNetR !== null ? ["📒 This pair: " + c.pair.ratedSetups + " well-rated setups in the test averaged " + sign(c.pair.avgNetR) + "R."] : [])];
 }
+

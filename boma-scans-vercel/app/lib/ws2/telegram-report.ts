@@ -1,5 +1,5 @@
 import { fmt } from "@/app/lib/ws2/engine";
-import { ws2EntryPlanLines } from "@/app/lib/ws2/entry-plan-lines";
+import { ws2EntryPlanLines, ws2EntryPlanDetailsLines } from "@/app/lib/ws2/entry-plan-lines";
 import type { Ws2Rated } from "@/app/lib/ws2/rating";
 import { DEFAULT_RATING_FILTER, type RatingFilter } from "@/app/lib/ws2/rating-filter";
 
@@ -24,6 +24,12 @@ export function formatWs2TelegramReport(r: Ws2Rated, _source?: "manual" | "autom
     r.coin + " · " + r.symbol,
     "💹 Price: " + (r.price ? fmt(r.price) : "no price"),
     "🕒 " + melbourne(r.at),
+    "🧭 Status: " + r.status + (r.side ? " · " + r.side : ""),
+    "",
+    ...ws2EntryPlanLines(r, r.side, filter, false),
+    "",
+    ...ws2EntryPlanDetailsLines(r, r.side, filter),
+    "", "🔬 SUPPORTING ANALYSIS",
     "", "🧭 ANALYSIS VERDICT", "",
     (r.status === "ENTRY READY" ? "✅ " : "⏸ ") + r.status + (r.side ? " · bias " + r.side : ""),
     "",
@@ -52,7 +58,6 @@ export function formatWs2TelegramReport(r: Ws2Rated, _source?: "manual" | "autom
   }
   lines.push(
     "",
-    ...ws2EntryPlanLines(r, r.side, filter),
     "",
     "━━━━━━━━━━━━━━━━",
     "📊 INDEPENDENT SCORES (0–100 EACH)",

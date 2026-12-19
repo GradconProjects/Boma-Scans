@@ -209,10 +209,13 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.match(text, /🎯 TP1 /);
   assert.match(text, /🎯 TP2 /);
   assert.match(text, /💰 If it activates \(LONG\): risk \$40.00/);
-  assert.match(text, /🎯 TP1 107\.500 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
-  assert.match(text, /🎯 TP2 110\.000 · 2R · close remainder \| close 50\.0%/);
+  assert.match(text, /🎯 TP1 107\.500/);
+  assert.match(text, /🎯 TP2 110\.000/);
   assert.doesNotMatch(text, /1\.5R · 1\.5R/);
   assert.doesNotMatch(text, /2R · 2R/);
+  assert.match(text, /TP1: \+7\.50% · 1\.50R · close 50\.0%/);
+  assert.ok(Math.abs(plans.targetMovePct("SHORT", 100, 94) - 6) < 1e-10);
+  assert.ok(Math.abs(plans.targetMovePct("LONG", 100, 107) - 7) < 1e-10);
   assert.match(text, /below minimum 7\/10/);
   const missing = plans.ws2EntryPlanLines(reading({
     calibration: { ...reading().calibration, ratings: { LONG: { pullback: null, market: { rating: 9 } }, SHORT: { pullback: null, market: null } } },
@@ -232,8 +235,8 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.match(full, /💰 If it activates/);
   assert.doesNotMatch(full, /1\.5R · 1\.5R/);
   assert.doesNotMatch(full, /2R · 2R/);
-  assert.match(full, /🎯 TP1 107\.500 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
-  assert.match(full, /🎯 TP1 106\.000 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
+  assert.match(full, /🎯 TP1 107\.500/);
+  assert.match(full, /🎯 TP1 106\.000/);
   assert.match(full, /SOL · SOLUSDT/);
   assert.match(full, /💰 Position size:/);
   for (const banned of ["WAIT FOR", "INVALID IF", "WHALES", "EXCHANGE TOP TRADERS", "RETAIL CROWD", "FUNDING", "OPEN INTEREST", "SQUEEZE", "BITCOIN", "IN PLAIN WORDS", "MISSING DATA", "Shadow mode", "Whale analysis report", "Both sides, for comparison", "Open in app"]) {
@@ -313,4 +316,7 @@ test("Telegram HTML separates entry cards and keeps price and sizing values read
   assert.match(html, /📦 Quantity: <code>8\.000<\/code>/);
   assert.ok(html.includes("\n\n"));
   assert.ok(html.indexOf("PULLBACK ENTRY") < html.indexOf("MARKET ENTRY"));
+  assert.ok(html.indexOf("MARKET ENTRY") < html.indexOf("PLAN DETAILS"));
+  assert.ok(html.indexOf("PLAN DETAILS") < html.indexOf("SUPPORTING ANALYSIS"));
 });
+

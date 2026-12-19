@@ -440,7 +440,7 @@ test("whale pullback and market Telegram plans keep their own levels and risk fi
     targets: [{ price: target, r: 1, source: "1h swing", exitPct: 100 }], weightedR: 1,
     size: { riskUsd: 1.5, qty: entry, notional: entry * 2, margin: entry / 2, estLiquidation: stop - 0.01, liquidationSafe: false } });
   const reading = makeWs2({ plans: { LONG: { pullback: plan(0.26, 0.24, 0.28), market: plan(0.30, 0.27, 0.33) } } });
-  const text = formatter.ws2EntryPlanLines(reading).join("\n");
+  const text = formatter.ws2EntryPlanLines(reading, reading.side, undefined, false).join("\n");
   const [pullback, market] = text.split("📍 MARKET ENTRY NOW (LONG)");
   assert.match(pullback, /📍 PULLBACK ENTRY \(LONG\)/);
   assert.match(pullback, /0\.24/);
@@ -448,17 +448,18 @@ test("whale pullback and market Telegram plans keep their own levels and risk fi
   assert.match(market, /0\.27/);
   assert.match(market, /0\.33/);
   assert.doesNotMatch(market, /0\.28/);
-  assert.match(market, /too close to the stop/);
-  assert.match(text, /🎓 Calibrated rating \(pullback\)/);
-  assert.match(text, /🎓 Calibrated rating \(market\)/);
+  const details = formatter.ws2EntryPlanDetailsLines(reading).join("\n");
+  assert.match(details, /liquidation may occur before the stop/);
+  assert.match(details, /🎓 Calibrated rating \(pullback\)/);
+  assert.match(details, /🎓 Calibrated rating \(market\)/);
   assert.doesNotMatch(text, /Model rating/);
   reading.plans.LONG.market = null;
-  const missing = formatter.ws2EntryPlanLines(reading).join("\n").split("📍 MARKET ENTRY NOW (LONG)")[1];
+  const missing = formatter.ws2EntryPlanLines(reading, reading.side, undefined, false).join("\n").split("📍 MARKET ENTRY NOW (LONG)")[1];
   assert.match(missing, /No supported plan/);
   assert.doesNotMatch(missing, /0\.24/);
 });
 
-test("strategy profit ladder uses 1.5R and 2R only, with half closed at the first target", () => {
+test("legacy R-ladder helper retains its saved 1.5R and 2R allocations", () => {
   const { strategyTargets } = loadTs("app/lib/ws2/engine.ts");
   for (const side of ["LONG", "SHORT"]) {
     const sign = side === "LONG" ? 1 : -1;
@@ -867,3 +868,4 @@ test("whale status WAIT still sends the screenshot report regardless of the save
   assert.equal(result.sent, 1);
   assert.match(events[0].lines.join("\n"), /WAIT/);
 });
+

@@ -70,7 +70,7 @@ test("NEAR regression: bearish bias is recognised but the short is not approved"
   assert.notEqual(r.scores.bullishBias + r.scores.bearishBias, 100);
   assert.match(r.scoreNote, /UNCALIBRATED HEURISTIC/);
   assert.ok(ws2Lines(r).join("\n").includes("WHALE SYSTEM 2 · NEAR"));
-  for (const lv of [r.levels.pullback, r.levels.market]) { assert.equal(lv.targets.length, 2, "the strategy ladder has two targets, not invented fillers"); assert.equal(lv.targets[0].r, 1.5); assert.equal(lv.targets[1].r, 2); assert.ok(lv.targets.every((t, i) => i === 0 || t.r > lv.targets[i - 1].r), "targets in order"); assert.ok(lv.stop > lv.entry, "a short's stop is above its entry"); assert.ok(lv.size.riskUsd >= 30 && lv.size.riskUsd <= 50); }
+  for (const lv of [r.levels.pullback, r.levels.market]) { assert.ok(lv.targets.length <= 3, "only supported nearby objectives"); assert.ok(lv.targets.every(t => /swing/.test(t.source))); if (lv.targets.length) assert.ok(Math.abs(lv.targets.reduce((sum, t) => sum + t.exitPct, 0) - 100) < 1e-6); assert.ok(lv.targets.every((t, i) => i === 0 || t.r > lv.targets[i - 1].r), "targets in order"); assert.ok(lv.stop > lv.entry, "a short's stop is above its entry"); assert.ok(lv.size.riskUsd >= 30 && lv.size.riskUsd <= 50); }
 });
 
 test("Flat market with no evidence is NO TRADE or WATCHING, and both sides score low", () => {
@@ -114,7 +114,7 @@ test("A confirmed pullback in an uptrend can become ENTRY READY with risk-based 
     chart: { bias: "LONG", regime: "TRENDING", trendFrames: 3, planStatus: "READY", bos: "BULLISH", choch: "BULLISH", sweep: "NONE", btcCorrelation: null, btcBeta: null },
     oi: { series: Array.from({ length: 200 }, (_, i) => ({ t: NOW - (200 - i) * H, coins: 1e6 * (1 + i * 0.001) })) }, venues: { binanceTopPositions: 0.6, okxTopPositions: 0.6 }, liquidations: null, funding: { current: 0.0001, intervalHours: 8, history: Array.from({ length: 60 }, () => 0.0001), at: NOW } });
   assert.equal(r.side, "LONG"); assert.ok(r.scores.bullishBias >= 45, "bias " + r.scores.bullishBias);
-  if (r.status === "ENTRY READY") { assert.match(r.sizing, /\$30 and \$50/); const lv = r.levels.pullback; assert.equal(lv.targets.length, 2); assert.ok(lv.stop < lv.entry); assert.ok(lv.size.riskUsd >= 30 && lv.size.riskUsd <= 50); assert.ok(Math.abs(lv.size.qty * (lv.entry - lv.stop + lv.entry * 0.0013) - lv.size.riskUsd) < 1, "size is the risk divided by loss per unit"); }
+  if (r.status === "ENTRY READY") { assert.match(r.sizing, /\$30 and \$50/); const lv = r.levels.pullback; assert.ok(r.levels.market.targets.length >= 1); assert.ok(lv.targets.length <= 3); assert.ok(lv.stop < lv.entry); assert.ok(lv.size.riskUsd >= 30 && lv.size.riskUsd <= 50); assert.ok(Math.abs(lv.size.qty * (lv.entry - lv.stop + lv.entry * 0.0013) - lv.size.riskUsd) < 1, "size is the risk divided by loss per unit"); }
   else assert.ok(["AWAITING CONFIRMATION", "AWAITING PULLBACK", "CHASING RISK", "SETUP FORMING"].includes(r.status), r.status);
 });
 
@@ -180,7 +180,7 @@ test("Calibration data: built from every pair, honest about the result, ratings 
 
 test("Rating: every reading gets a 1–10 grade with its unseen-data record; grades 1–2 are flagged, never blocked", () => {
   const r = applyCalibration(runWs2(nearInput()), cal);
-  assert.equal(r.version, cal.version + "-r-ladder-v1"); assert.ok(r.calibration.flags.some(flag => flag.includes("Target ladder changed"))); assert.match(r.scoreNote, /^CALIBRATED on [\d,]+ replayed readings from \d+ Bybit crypto pairs/); assert.ok(!r.scoreNote.includes("UNCALIBRATED"));
+  assert.equal(r.version, cal.version + "-structure-atr-v2"); assert.ok(r.calibration.flags.some(flag => flag.includes("Target ladder changed"))); assert.match(r.scoreNote, /^CALIBRATED on [\d,]+ replayed readings from \d+ Bybit crypto pairs/); assert.ok(!r.scoreNote.includes("UNCALIBRATED"));
   assert.match(r.scoreNote, /has not shown a profit edge/);
   const lead = r.calibration.lead; assert.ok(lead && lead.rating >= 1 && lead.rating <= 10 && lead.p > 0 && lead.p < 1);
   assert.match(r.calibration.leadPlain, /finished in profit \d+% of the time and averaged [+−]\d\.\d\dR after fees/);
@@ -218,7 +218,7 @@ test("Weekday flag: a Melbourne Monday or Tuesday is flagged with the reason; th
 });
 
 
-test("R-ladder moves the stop to entry after 1.5R and keeps pullback and market plans distinct", () => {
+test("legacy R-ladder compatibility and live pullback/market plans remain distinct", () => {
   const { runWs2, strategyTargets, strategyRiskUsd } = mod.exports;
   assert.equal(strategyRiskUsd({ equity: 10000, riskPct: 0.5 }), 50);
   assert.equal(strategyRiskUsd({ equity: 1000, riskPct: 0.5 }), 30);
@@ -229,7 +229,7 @@ test("R-ladder moves the stop to entry after 1.5R and keeps pullback and market 
   const r = runWs2(nearInput());
   assert.ok(r.plans.SHORT.pullback && r.plans.SHORT.market);
   assert.notEqual(r.plans.SHORT.pullback.entry, r.plans.SHORT.market.entry);
-  assert.notDeepEqual(r.plans.SHORT.pullback.targets.map(t => t.price), r.plans.SHORT.market.targets.map(t => t.price));
+  for (const plan of [r.plans.SHORT.pullback, r.plans.SHORT.market]) for (const target of plan.targets) assert.ok(Math.abs(target.r - Math.abs(target.price - plan.entry) / Math.abs(plan.entry - plan.stop)) < 1e-8);
   assert.equal(r.plans.SHORT.pullback.size.riskUsd, r.plans.SHORT.market.size.riskUsd);
 });
 
@@ -251,4 +251,33 @@ test("shorter ladders close the full position using their saved allocations", ()
   const outcome = scoreOutcome(entry, [{ time: NOW + 1000, open: 100, high: 110, low: 99, close: 100 }], NOW + 2 * 86400000);
   assert.equal(outcome.result, "TP2");
   assert.equal(outcome.netR, 0.7);
+});
+
+
+
+test("structural targets obey ATR/range caps, use real candidates and close 100% for LONG and SHORT", () => {
+  const { structureTargets, atr, checkEstimatedLiquidation } = mod.exports;
+  const candles = Array.from({ length: 24 }, (_, i) => ({ time: i, open: 100, close: 100, high: 100.2, low: 99.8, volume: 1 }));
+  candles[0] = { ...candles[0], high: 110, low: 90 };
+  const cap = 6 * atr(candles);
+  for (const side of ["LONG", "SHORT"]) {
+    const sign = side === "LONG" ? 1 : -1;
+    const candidates = [0.01, 0.4, 0.8, 1.2, 5, 15].map(distance => ({ price: 100 + sign * distance, source: "1h swing" }));
+    const targets = structureTargets(candidates, side, 100, 10, candles, 0.055, 0.02);
+    assert.equal(targets.length, 3);
+    assert.deepEqual(targets.map(t => t.exitPct), [50, 30, 20]);
+    assert.ok(targets.every(t => candidates.some(c => c.price === t.price) && Math.abs(t.price - 100) <= cap));
+    assert.ok(targets.every(t => Math.abs(t.r - Math.abs(t.price - 100) / 10) < 1e-10));
+    for (const count of [1, 2]) {
+      const shortList = structureTargets(candidates.slice(1, count + 1), side, 100, 10, candles, 0.055, 0.02);
+      assert.equal(shortList.length, count); assert.equal(shortList.reduce((sum, t) => sum + t.exitPct, 0), 100);
+    }
+    assert.deepEqual(structureTargets([], side, 100, 10, candles, 0.055, 0.02), []);
+  }
+  const tao = checkEstimatedLiquidation("SHORT", 159.52, 170.29, 20, 2);
+  assert.equal(tao.liquidationSafe, false); assert.ok(tao.estLiquidation < 170.29);
+  assert.equal(checkEstimatedLiquidation("LONG", 100, 94, 20, 1).liquidationSafe, false);
+  assert.equal(checkEstimatedLiquidation("LONG", 100, 95, 5, 1).liquidationSafe, true);
+  assert.equal(checkEstimatedLiquidation("SHORT", 100, 105, 5, 1).liquidationSafe, true);
+  assert.equal(checkEstimatedLiquidation("LONG", 100, 105, 5, 1).liquidationSafe, false);
 });
