@@ -1739,6 +1739,7 @@ export default function Home() {
               {scannerRunning ? (
                 <Progress value={scanProgress} className="h-1.5 bg-slate-800" />
               ) : null}
+              {signalAlerts.whaleHandoffStatus && <p role="status" className="rounded-xl border border-cyan-300/15 bg-cyan-300/[0.05] px-3 py-2 text-xs text-cyan-100">{signalAlerts.whaleHandoffStatus}</p>}
               {scanError ? (
                 <div className="rounded-xl border border-amber-300/15 bg-amber-300/[0.05] px-3 py-2 text-xs text-amber-200">
                   Live scan is unavailable. No TAKE label is issued from stale data.

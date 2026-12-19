@@ -8,7 +8,7 @@ export type Ws2Delivery = { sent: number; filtered: number; errors: string[]; sk
 export async function sendWs2Analyses(
   results: Ws2Rated[],
   origin: string,
-  source: "manual" | "automatic",
+  source: "manual" | "automatic" | "scanner",
   deps = { telegramConfig, deliverEvents, ws2RatedLines },
 ): Promise<Ws2Delivery> {
   const entries = results.filter(result => result.status === "ENTRY READY" && (result.side === "LONG" || result.side === "SHORT"));

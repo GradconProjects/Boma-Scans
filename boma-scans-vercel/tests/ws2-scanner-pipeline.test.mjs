@@ -417,3 +417,70 @@ test("structure-only target ladders stay within recent range and never invent fi
   assert.deepEqual(structureTargets([], "LONG", 100, 10, candles, 0.055, 0.02), []);
   assert.deepEqual(structureTargets([{ price: 101, source: "1h swing" }], "LONG", 100, 10, [], 0.055, 0.02), []);
 });
+
+
+const scannerHandoff = loadTs("app/server/scanner-whale-handoff.ts");
+const browserHandoff = loadTs("app/lib/chatgpt-scanner/whale-handoff.ts");
+
+test("browser hand-off batches the actual discovered pairs and reports errors", async () => {
+  const requests = [];
+  const pairs = Array.from({ length: 13 }, (_, i) => ({ symbol: "COIN" + i + "USDT", side: "LONG" }));
+  const result = await browserHandoff.submitScannerPairs([...pairs, pairs[0]], async (url, options) => {
+    assert.equal(url, "/api/ws2/scanner");
+    const { candidates } = JSON.parse(options.body); requests.push(candidates);
+    return Response.json({ analysed: candidates, approved: candidates.length, excluded: 0, sent: candidates.length, errors: [] });
+  });
+  assert.deepEqual(requests.map(batch => batch.length), [6, 6, 1]);
+  assert.deepEqual(requests.flat(), pairs);
+  assert.equal(result.analysed, 13); assert.equal(result.sent, 13);
+  const rejected = await browserHandoff.submitScannerPairs([pairs[0]], async () => Response.json({ error: "Sign in" }, { status: 401 }));
+  assert.equal(rejected.sent, 0); assert.match(rejected.errors[0], /Sign in/);
+});
+
+test("scanner-discovered symbols populate the whale board before entry-only delivery", async () => {
+  const analysed = [], saved = [], sent = [];
+  const candidates = [{ symbol: "SOLUSDT", side: "LONG" }, { symbol: "WIFUSDT", side: "SHORT" }, { symbol: "BTCUSDT", side: "LONG" }];
+  const result = await scannerHandoff.handoffScannerPairs(candidates, "https://example.com", {
+    ws2Settings: async () => ({}),
+    readWs2: async symbol => {
+      analysed.push(symbol);
+      return makeWs2({ symbol, side: symbol === "SOLUSDT" ? "LONG" : "SHORT", status: symbol === "WIFUSDT" ? "WATCHING" : "ENTRY READY" });
+    },
+    saveBoardRows: async results => saved.push(...results),
+    logWs2: async () => {},
+    sendWs2Analyses: async results => { assert.equal(saved.length, 3); sent.push(...results); return { sent: results.length, errors: [], filtered: 0 }; },
+  });
+  assert.deepEqual(analysed.sort(), candidates.map(c => c.symbol).sort());
+  assert.equal(result.analysed.length, 3); assert.equal(result.excluded, 2);
+  assert.deepEqual(sent.map(r => r.symbol), ["SOLUSDT"]); assert.equal(result.sent, 1);
+  assert.equal(scannerHandoff.parseScannerWhaleCandidates([{ symbol: "bad", side: "LONG" }]), null);
+  assert.equal(scannerHandoff.parseScannerWhaleCandidates(Array(7).fill(candidates[0])), null);
+});
+
+function scannerRoute(owner, run) {
+  const file = path.resolve(ROOT, "app/api/ws2/scanner/route.ts");
+  const mod = new Module(file);
+  mod.require = id => {
+    if (id === "next/server") return { NextResponse: { json: (...args) => Response.json(...args) } };
+    if (id.endsWith("/owner-auth")) return { getOwnerUser: async () => owner };
+    if (id.endsWith("/scanner-whale-handoff")) return { parseScannerWhaleCandidates: scannerHandoff.parseScannerWhaleCandidates, handoffScannerPairs: run };
+    throw new Error("Unexpected route dependency: " + id);
+  };
+  mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, file);
+  return mod.exports;
+}
+
+test("scanner hand-off route requires owner authentication, same origin and valid pairs", async () => {
+  let runs = 0;
+  const request = (origin, candidates) => ({ headers: new Headers(origin ? { origin } : {}), nextUrl: new URL("https://example.com/api/ws2/scanner"), text: async () => JSON.stringify({ candidates }) });
+  const run = async () => { runs++; return { sent: 1 }; };
+  const pairs = [{ symbol: "SOLUSDT", side: "LONG" }];
+  assert.equal((await scannerRoute(null, run).POST(request("https://example.com", pairs))).status, 401);
+  const route = scannerRoute({ userId: "owner" }, run);
+  assert.equal((await route.POST(request("https://foreign.example", pairs))).status, 403);
+  assert.equal((await route.POST(request(null, pairs))).status, 403);
+  assert.equal((await route.POST(request("https://example.com", []))).status, 400);
+  assert.equal(runs, 0);
+  const response = await route.POST(request("https://example.com", pairs));
+  assert.equal(response.status, 200); assert.equal((await response.json()).sent, 1); assert.equal(runs, 1);
+});
