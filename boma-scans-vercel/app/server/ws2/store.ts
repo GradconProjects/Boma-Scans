@@ -6,21 +6,33 @@ import { runWs2Calibrated as runWs2 } from "@/app/lib/ws2/calibrated";
 import type { Ws2Rated as Ws2Result } from "@/app/lib/ws2/rating";
 import { scoreOutcome, type Ws2LogEntry } from "@/app/lib/ws2/outcomes";
 import { gatherWs2, WS2_DEFAULTS, type Ws2Settings } from "@/app/server/ws2/gather";
+import { calibratedRatingOf, normalizeRatingFilter, parseRatingChoice, parseRatingPlan } from "@/app/lib/ws2/rating-filter";
 
 // Whale System 2 keeps its own records (prefix "ws2-"); it never writes to another system's records.
-export async function ws2Settings(): Promise<Ws2Settings> { try { return { ...WS2_DEFAULTS, ...(JSON.parse((await readOwnerRecord("ws2-settings")) ?? "{}") as Partial<Ws2Settings>) }; } catch { return WS2_DEFAULTS; } }
+export async function ws2Settings(): Promise<Ws2Settings> {
+  try {
+    const saved = { ...WS2_DEFAULTS, ...(JSON.parse((await readOwnerRecord("ws2-settings")) ?? "{}") as Partial<Ws2Settings>) };
+    const filter = normalizeRatingFilter({ rating: saved.ratingFilter, plan: saved.ratingPlan });
+    return { ...saved, ratingFilter: filter.rating, ratingPlan: filter.plan, limitTelegramByRating: filter.rating !== "ALL" };
+  } catch { return WS2_DEFAULTS; }
+}
 export async function saveWs2Settings(patch: Partial<Ws2Settings>): Promise<Ws2Settings> {
   const current = await ws2Settings(); const num = (v: unknown, lo: number, hi: number, d: number) => typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d;
-  const next: Ws2Settings = { ...current, watch: Array.isArray(patch.watch) ? Array.from(new Set(patch.watch.map(c => String(c).toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/USDT$/, "")).filter(Boolean))).slice(0, 8) : current.watch, alerts: typeof patch.alerts === "boolean" ? patch.alerts : current.alerts, universe: [0, 20, 40, 80].includes(Number(patch.universe)) ? Number(patch.universe) : current.universe, equity: num(patch.equity, 100, 1e8, current.equity), riskPct: num(patch.riskPct, 0.05, 2, current.riskPct), leverage: num(patch.leverage, 1, 25, current.leverage), feePct: current.feePct, slippagePct: current.slippagePct };
+  const rating = parseRatingChoice(patch.ratingFilter) ?? current.ratingFilter;
+  const plan = parseRatingPlan(patch.ratingPlan) ?? current.ratingPlan;
+  const next: Ws2Settings = { ...current, watch: Array.isArray(patch.watch) ? Array.from(new Set(patch.watch.map(c => String(c).toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/USDT$/, "")).filter(Boolean))).slice(0, 8) : current.watch, alerts: typeof patch.alerts === "boolean" ? patch.alerts : current.alerts, universe: [0, 20, 40, 80].includes(Number(patch.universe)) ? Number(patch.universe) : current.universe, equity: num(patch.equity, 100, 1e8, current.equity), riskPct: num(patch.riskPct, 0.05, 2, current.riskPct), leverage: num(patch.leverage, 1, 25, current.leverage), feePct: current.feePct, slippagePct: current.slippagePct, ratingFilter: rating, ratingPlan: plan, limitTelegramByRating: rating !== "ALL" };
   await writeOwnerRecord("ws2-settings", JSON.stringify(next)); return next;
+}
+export function ratingFilterFromSettings(settings: Ws2Settings) {
+  return normalizeRatingFilter({ rating: settings.ratingFilter, plan: settings.ratingPlan });
 }
 export async function ws2Log(): Promise<Ws2LogEntry[]> { try { return JSON.parse((await readOwnerRecord("ws2-log")) ?? "[]") as Ws2LogEntry[]; } catch { return []; } }
 const saveLog = (log: Ws2LogEntry[]) => writeOwnerRecord("ws2-log", JSON.stringify(log.slice(-800)));
 
 /** Latest reading per coin, for the market board. */
-export type Ws2BoardRow = { coin: string; symbol: string; at: number; status: string; side: string | null; price: number | null; scores: Record<string, number>; headline: string; squeeze: string; top: string; whales: string; rating: number | null };
+export type Ws2BoardRow = { coin: string; symbol: string; at: number; status: string; side: string | null; price: number | null; scores: Record<string, number>; headline: string; squeeze: string; top: string; whales: string; rating: number | null; pullbackRating: number | null; marketRating: number | null };
 export async function ws2Board(): Promise<Record<string, Ws2BoardRow>> { try { return JSON.parse((await readOwnerRecord("ws2-board")) ?? "{}") as Record<string, Ws2BoardRow>; } catch { return {}; } }
-const boardRow = (r: Ws2Result): Ws2BoardRow => ({ coin: r.coin, symbol: r.symbol, at: r.at, status: r.status, side: r.side, price: r.price, scores: r.scores, headline: r.headline, squeeze: r.side === "SHORT" ? r.squeeze.long.stage : r.side === "LONG" ? r.squeeze.short.stage : "—", top: r.institutions.verdict, whales: r.whales.verdict, rating: r.calibration.lead?.rating ?? null });
+const boardRow = (r: Ws2Result): Ws2BoardRow => ({ coin: r.coin, symbol: r.symbol, at: r.at, status: r.status, side: r.side, price: r.price, scores: r.scores, headline: r.headline, squeeze: r.side === "SHORT" ? r.squeeze.long.stage : r.side === "LONG" ? r.squeeze.short.stage : "—", top: r.institutions.verdict, whales: r.whales.verdict, rating: calibratedRatingOf(r, "lead"), pullbackRating: calibratedRatingOf(r, "pullback"), marketRating: calibratedRatingOf(r, "market") });
 /** Saves a batch of readings to the board in one write and drops rows older than a day. */
 export async function saveBoardRows(results: Ws2Result[], now = Date.now()) {
   if (!results.length) return;

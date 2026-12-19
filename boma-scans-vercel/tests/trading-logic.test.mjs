@@ -343,7 +343,8 @@ test("Signal identity distinguishes long/short and mode; copy includes all five 
   assert.match(message,/No exchange order/);
   assert.match(message,/📍 Coin : #/);
   assert.ok(message.indexOf("👉 Entry") < message.indexOf("🎯 Target 1"));
-  assert.ok(message.indexOf("🎯 Target 5") < message.indexOf("❌ StopLoss"));
+  assert.ok(message.indexOf("❌ StopLoss") < message.indexOf("🎯 Target 1"));
+  assert.ok(message.indexOf("🎯 Target 1") < message.indexOf("🎯 Target 5"));
   assert.match(message,/🎯 Trigger: .* \(close below/);
   assert.match(message,/SELL LIMIT/);
   assert.doesNotMatch(message,/BUY LIMIT/);
@@ -548,8 +549,8 @@ test("Telegram HTML highlights levels and safely escapes analysis text",()=>{
  const html=signals.telegramSignalHtml(item);
  assert.match(html,/👉 Entry: <code>[\d.]+<\/code>/);
  assert.match(html,/❌ StopLoss: <code>[\d.]+<\/code>/);
- assert.match(html,/^<b>📍 Coin : #ETH\/USDT<\/b>\n<b>🟢 LONG \(buy: profit if price goes up\)<\/b>\n\n✅ In plain words: wait for a 5m candle to close above 100\.2400, then buy with a limit order at 100\.0000\. Put the stop-loss at 99\.0000 straight away\.[^\n]*\n\n👉 Entry/);
- assert.match(html,/⏱ Expires: \d\d [A-Z][a-z]{2}, \d\d:\d\d\n\n🧭 Enter: /);
+ assert.match(html,/^<b>📍 Coin : #ETH\/USDT<\/b>\n<b>🟢 LONG \(buy: profit if price goes up\)<\/b>\n\n<b>✅ WHAT TO DO<\/b>\n\n✅ In plain words: wait for a 5m candle to close above 100\.2400, then buy with a limit order at 100\.0000\. Put the stop-loss at 99\.0000 straight away\.[^\n]*\n\n<b>📍 ENTRY<\/b>\n\n👉 Entry/);
+ assert.match(html,/⏱ Expires: \d\d [A-Z][a-z]{2}, \d\d:\d\d\n\n<b>🧭 MANAGEMENT<\/b>\n\n🧭 Enter: /);
  assert.match(html,/🛑 Stop order: <code>/);
  assert.match(html,/PULLBACK &lt;risk&gt; &amp; liquidity/);
  assert.doesNotMatch(html,/<risk>/);

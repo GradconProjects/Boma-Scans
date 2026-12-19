@@ -228,19 +228,23 @@ export function compactSignalLines(input: CompactSignalInput): string[] {
   return [
     "📍 Coin : #" + input.symbol.replace(/USDT$/, "") + "/USDT",
     long ? "🟢 LONG (buy: profit if price goes up)" : "🔴 SHORT (sell: profit if price goes down)",
+    "",
+    "✅ WHAT TO DO",
     "✅ In plain words: " + (input.trigger ? "wait for a " + (input.timeframe ?? "1h") + " candle to close " + (long ? "above " : "below ") + formatPrice(input.trigger) + ", then " : "") + (long ? "buy" : "sell") + " with a limit order at " + formatPrice(input.entry) + ". Put the stop-loss at " + formatPrice(input.stop) + " straight away. Take profit bit by bit at the targets.",
     ...(input.call ? [input.call] : []),
+    "",
+    "📍 ENTRY",
     "👉 Entry: " + formatPrice(long ? input.entryHigh : input.entryLow) + " - " + formatPrice(long ? input.entryLow : input.entryHigh) + " · " + (long ? "BUY" : "SELL") + " LIMIT " + formatPrice(input.entry),
     ...(input.trigger ? ["🎯 Trigger: " + formatPrice(input.trigger) + " (" + (long ? "close above" : "close below") + (input.timeframe ? ", " + input.timeframe : "") + ")"] : []),
     ...(input.leverage ? ["🌐 Leverage: " + input.leverage + "x"] : []),
-    "",
-    ...input.targets.map((target, index) => "🎯 Target " + (index + 1) + ": " + (target.available === false ? "unconfirmed" : formatPrice(target.price) + figures(target.price))),
-    "",
     "❌ StopLoss: " + formatPrice(input.stop) + "   −" + (Math.abs(input.entry - input.stop) / input.entry * 100).toFixed(2) + "%",
-    ...(input.keyLevels ? ["🏛 Historic levels: " + input.keyLevels] : []),
+    "",
+    "🎯 TARGETS",
+    ...input.targets.map((target, index) => "🎯 Target " + (index + 1) + ": " + (target.available === false ? "unconfirmed" : formatPrice(target.price) + figures(target.price))),
+    ...(input.keyLevels ? ["", "🏛 Historic levels: " + input.keyLevels] : []),
     ...(input.expiresAt ? ["⏱ Expires: " + melbourne(input.expiresAt)] : []),
     "",
-    // Entry advice: the exact sequence, in one line each.
+    "🧭 MANAGEMENT",
     "🧭 Enter: " + (input.trigger ? (input.timeframe ?? "candle") + " close " + (long ? "above " : "below ") + formatPrice(input.trigger) + " → " : "") + (long ? "BUY" : "SELL") + " LIMIT " + formatPrice(input.entry) + " or better · never " + (long ? "above " : "below ") + formatPrice(long ? input.entryHigh : input.entryLow),
     "🛑 Stop order: " + formatPrice(input.stop) + " right after the fill" + (input.zoneLow !== undefined && input.zoneHigh !== undefined ? " · cancel the plan if " + (input.timeframe ?? "a candle") + " closes " + (long ? "below " + formatPrice(input.zoneLow) : "above " + formatPrice(input.zoneHigh)) : ""),
     "💰 Exit: 30% at T1 · 25% at T2 · 20% at T3 · 15% at T4 · 10% at T5",
@@ -269,7 +273,7 @@ export function renderTelegramHtml(lines: string[]) {
   // Monospace the price part of a line (before the spaced figures), never percentages.
   const mono = (text: string) => { const [head, ...rest] = text.split("   "); return head.replace(/(?<![\w.])(\d+\.\d+|\d{2,})(?![\w.%])/g, "<code>$1</code>") + (rest.length ? "   " + rest.join("   ") : ""); };
   const spaced: string[] = [];
-  const isGroupStart = (line: string) => /^(📍 Price|👉 Entry|🎯 Target 1:|❌ StopLoss|🧭 |🔗 |✅ |⏳ |⛔ |⏸ |📄 |🗂️|➡️|🏁|🧠 |🐋 |🟢 IN TRADE|👀 MONITORED|📋 FORMING)/u.test(line);
+  const isGroupStart = (line: string) => /^(📍 |👉 Entry|🎯 Target 1:|🎯 TARGETS|❌ StopLoss|❌ Stop:|🧭 |🔗 |✅ |⏳ |⛔ |⏸ |📄 |🗂️|➡️|🏁|🧠 |🐋 |🟢 IN TRADE|👀 MONITORED|📋 FORMING|🎓 |⚙️ |🚩 |💰 |📊 |🏦 |👥 |💸 |📈 |🔥 |₿ |⌛)/u.test(line);
   lines.forEach((line, index) => {
     const previous = spaced[spaced.length - 1];
     const sideLine = /^(🟢 LONG|🔴 SHORT)/u.test(line);
@@ -279,8 +283,8 @@ export function renderTelegramHtml(lines: string[]) {
   });
   return spaced.map((line, index) => {
     const safe = escape(line.slice(0, 2600));
-    if (index === 0 || /^(📍 Coin|🟢 LONG|🔴 SHORT|🟢 IN TRADE|✅ READY TO ENTER|👀 MONITORED|📋 FORMING|🧠 HELD BY REVIEW|✅ ENTER NOW|⛔ STAND DOWN)/u.test(line)) return "<b>" + (/^(✅ ENTER NOW|⛔ STAND DOWN)/u.test(line) ? mono(safe) : safe) + "</b>";
-    if (/^(📍 Price|👉 Entry|🎯 Trigger|🎯 Target \d|❌ StopLoss|🧭 Enter|🛑 Stop|• |⏳ WAIT|⏸ WAIT|🏛 |📐 )/u.test(line)) return mono(safe);
+    if (index === 0 || /^(📍 Coin|📍 PULLBACK ENTRY|📍 MARKET ENTRY|📍 ENTRY|🟢 LONG|🔴 SHORT|🟢 IN TRADE|✅ READY TO ENTER|👀 MONITORED|📋 FORMING|🧠 HELD BY REVIEW|✅ ENTER NOW|⛔ STAND DOWN|🐋² |🎓 CALIBRATED|⚙️ |🚩 |📊 SCORES|✅ WHAT TO DO|🎯 TARGETS|🧭 MANAGEMENT)/u.test(line)) return "<b>" + (/^(✅ ENTER NOW|⛔ STAND DOWN)/u.test(line) ? mono(safe) : safe) + "</b>";
+    if (/^(📍 Price|👉 Entry|🎯 Trigger|🎯 Target \d|🎯 TP\d|❌ StopLoss|❌ Stop:|🧭 Enter|🛑 Stop|• |⏳ WAIT|⏸ WAIT|🏛 |📐 |💰 )/u.test(line)) return mono(safe);
     if (/^🔗 /u.test(line)) return "<i>" + safe + "</i>";
     return safe;
   }).join("\n");

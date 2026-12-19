@@ -22,6 +22,8 @@ import {bybitSymbolFor} from "@/app/lib/whale-logic";
 import {pushSettings,savePushSettings} from "@/app/server/push-settings";
 import {tradingWindowGate,windowVerdict,evidenceFlagLines,majorEventGate} from "@/app/lib/push-policy";
 import {marketRead} from "@/app/server/market-analysis";
+import {filterByRating, parseRatingChoice, parseRatingPlan, ratingFilterSummary, ratingKeyboard} from "@/app/lib/ws2/rating-filter";
+import {ratingFilterFromSettings, saveWs2Settings, ws2Board, ws2Settings} from "@/app/server/ws2/store";
 type Workspace={symbol:string;interval:string;style:TradingStyle;flexibility:FlexibilityMode;equity:number;fee:number;slippage:number;autoScan:boolean;autoScanMinutes:number;targetStyle?:"TA"|"LADDER";[key:string]:unknown};
 const defaults:Workspace={symbol:"BTCUSDT",interval:"60",style:"DAY",flexibility:"STRICT",equity:10000,fee:.055,slippage:.02,autoScan:true,autoScanMinutes:180};
 export function menu(origin:string) {return {inline_keyboard:[
@@ -29,6 +31,7 @@ export function menu(origin:string) {return {inline_keyboard:[
  [{text:"⏱ 1h",callback_data:"tf:1h"},{text:"⏱ 2h",callback_data:"tf:2h"},{text:"⏱ 4h",callback_data:"tf:4h"}],
  [{text:"🛡 Strict",callback_data:"risk:STRICT"},{text:"⚖ Balanced",callback_data:"risk:BALANCED"},{text:"🔥 Flexible",callback_data:"risk:FLEXIBLE"}],
  [{text:"🔎 Scan",callback_data:"scan"},{text:"📒 Trades",callback_data:"trades"}],
+ [{text:"🎓 Calibrated rating",callback_data:"rating"}],
  [{text:"🌐 Full dashboard & all controls",web_app:{url:origin}}],
 ]};}
 async function read(userId:string,key:string) {
@@ -60,10 +63,11 @@ export async function handleCommand(userId:string,chatId:string,text:string,orig
  const send=async(message:string,keyboard:boolean|Record<string,unknown>=false,html=false)=>{const chunks=telegramChunks(message);for(const [index,chunk] of chunks.entries())await telegramCall(token,"sendMessage",{chat_id:chatId,text:chunk,...(html?{parse_mode:"HTML"}:{}),...(keyboard&&index===chunks.length-1?{reply_markup:keyboard===true?menu(origin):keyboard}:{})});};
  const {command,args}=parseBotCommand(text);const settings=await workspace(userId);
  if(["/start","/menu","/help"].includes(command)) {
-  await send("📡 BOMA SCANS — CONTROL CENTRE\n\nType a pair: BTCUSDT\n/analyse ETHUSDT 1h\n/timeframe 1h | 2h | 4h\n/style DAY | SCALP | SWING | POSITION\n/targets TA | LADDER\n/entered BTCUSDT [price] · /skip BTCUSDT · /status\n/monitor BTCUSDT · /unmonitor BTCUSDT · /unmonitor all · /clearwatch\n/why BTCUSDT (plain-English read) · /review BTCUSDT\n/ai anthropic | openai | off\n/wentered SOL LONG 150.2 · /wexit SOL (whale early warning)\n/positioning SOL [LONG|SHORT] (whales vs smart money vs Bybit crowd)\n/ws2 NEAR (Whale System 2: independent scores, shadow mode)\n/market (overall direction, BTC vs coins, who rules)\n/quiet on | off (on = only confirmed entries are pushed)\n/windows backtested | all (when entry calls may be pushed)\n/risk STRICT | BALANCED | FLEXIBLE\n/equity 10000\n/fee 0.055\n/slippage 0.02\n/interval 15 | 30 | 60 | 180\n/autoscan on | off\n/direction BOTH | LONG | SHORT\n/filter ALL | LOW | MEDIUM | HIGH\n/alerts on | off\n/settings · /scan · /trades\n\nTelegram commands sync with your website settings. Keep the website open on one device for command processing. Full dashboard opens all chart, journal and risk controls inside Telegram. No exchange orders are placed.",true);return;
+  await send("📡 BOMA SCANS — CONTROL CENTRE\n\nType a pair: BTCUSDT\n/analyse ETHUSDT 1h\n/timeframe 1h | 2h | 4h\n/style DAY | SCALP | SWING | POSITION\n/targets TA | LADDER\n/entered BTCUSDT [price] · /skip BTCUSDT · /status\n/monitor BTCUSDT · /unmonitor BTCUSDT · /unmonitor all · /clearwatch\n/why BTCUSDT (plain-English read) · /review BTCUSDT\n/ai anthropic | openai | off\n/wentered SOL LONG 150.2 · /wexit SOL (whale early warning)\n/positioning SOL [LONG|SHORT] (whales vs smart money vs Bybit crowd)\n/ws2 NEAR (Whale System 2: independent scores, shadow mode)\n/market (overall direction, BTC vs coins, who rules)\n/quiet on | off (on = only confirmed entries are pushed)\n/windows backtested | all (when entry calls may be pushed)\n/risk STRICT | BALANCED | FLEXIBLE\n/equity 10000\n/fee 0.055\n/slippage 0.02\n/interval 15 | 30 | 60 | 180\n/autoscan on | off\n/direction BOTH | LONG | SHORT\n/filter ALL | LOW | MEDIUM | HIGH\n/rating ALL | 1-10 (Whale System 2 calibrated grade; pullback and market stay separate)\n/alerts on | off\n/settings · /scan · /trades\n\nTelegram commands sync with your website settings. Keep the website open on one device for command processing. Full dashboard opens all chart, journal and risk controls inside Telegram. No exchange orders are placed.",true);return;
  }
  if(command==="/settings") {
-  await send("⚙️ CURRENT SETTINGS\nPair: "+settings.symbol+"\nCandle interval: "+settings.interval+"\nStyle: "+settings.style+"\nEntry flexibility: "+settings.flexibility+"\nEquity: "+settings.equity+" USDT\nFee: "+settings.fee+"% · slippage: "+settings.slippage+"%\nAuto-scan: "+(settings.autoScan?"on":"off")+" / "+settings.autoScanMinutes+" minutes\nDirection: "+(settings.directionFilter??"BOTH")+" · grade filter: "+(settings.riskFilter??"ALL")+"\n\nNew plans scale out at 1R/2R/3R/4R/5R (30/25/20/15/10%); entry signals are issued on the 1H chart. Existing trade levels stay fixed.",true);return;
+  const rating = ratingFilterFromSettings(await ws2Settings());
+  await send("⚙️ CURRENT SETTINGS\nPair: "+settings.symbol+"\nCandle interval: "+settings.interval+"\nStyle: "+settings.style+"\nEntry flexibility: "+settings.flexibility+"\nEquity: "+settings.equity+" USDT\nFee: "+settings.fee+"% · slippage: "+settings.slippage+"%\nAuto-scan: "+(settings.autoScan?"on":"off")+" / "+settings.autoScanMinutes+" minutes\nDirection: "+(settings.directionFilter??"BOTH")+" · grade filter: "+(settings.riskFilter??"ALL")+"\nCalibrated rating: "+(rating.rating==="ALL"?"all ratings":"minimum "+rating.rating+"/10")+" · plan "+rating.plan+"\n\nNew plans scale out at 1R/2R/3R/4R/5R (30/25/20/15/10%); entry signals are issued on the 1H chart. Existing trade levels stay fixed.",true);return;
  }
  const patch=botSetting(command,args[0]??"");
  if(patch) {await save(userId,{...settings,...patch});await send("✅ Setting saved and synced: "+JSON.stringify(patch),true);return;}
@@ -137,6 +141,22 @@ export async function handleCommand(userId:string,chatId:string,text:string,orig
  if(command==="/market") {
   const {marketDirectionNow}=await import("@/app/server/market-direction");const {marketDirectionLines}=await import("@/app/lib/market-direction");
   await send(renderTelegramHtml(marketDirectionLines(await marketDirectionNow())),true,true);return;
+ }
+ if(command==="/rating"||command==="/calibrated") {
+  const current = await ws2Settings();
+  const choice = parseRatingChoice(args[0]);
+  const plan = parseRatingPlan(args[1] ?? args[0]);
+  const patch: {ratingFilter?: typeof current.ratingFilter; ratingPlan?: typeof current.ratingPlan} = {};
+  if (choice) patch.ratingFilter = choice;
+  if (plan && !choice) patch.ratingPlan = plan;
+  else if (parseRatingPlan(args[1])) patch.ratingPlan = parseRatingPlan(args[1])!;
+  const saved = Object.keys(patch).length ? await saveWs2Settings(patch) : current;
+  const filter = ratingFilterFromSettings(saved);
+  const board = Object.values(await ws2Board());
+  const shown = filterByRating(board, row => row, filter).sort((a, b) => (b.scores.opportunity ?? 0) - (a.scores.opportunity ?? 0));
+  const lines = shown.slice(0, 20).map(row => "• " + row.coin + " · " + row.status + (row.side ? " " + row.side : "") + " · lead " + (row.rating ? row.rating + "/10" : "unrated") + " · pullback " + (row.pullbackRating ? row.pullbackRating + "/10" : "n/a") + " · market " + (row.marketRating ? row.marketRating + "/10" : "n/a"));
+  await send(ratingFilterSummary(filter) + "\n\nWhale analyses on the board: " + shown.length + "/" + board.length + (lines.length ? "\n" + lines.join("\n") : "\nNo matching whale analysis is on the board yet."), ratingKeyboard(filter));
+  return;
  }
  if(command==="/ws2") {
   const coin=(args[0]??"").toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/USDT$/,"");if(!coin){await send("Use /ws2 NEAR (Whale System 2: separate scores, can say no trade).");return;}

@@ -108,6 +108,8 @@ import {
   getMediumRiskShortlist,
   isMediumRiskTake,
 } from "@/app/lib/chatgpt-scanner/recommendations";
+import { RatingFilterButtons } from "@/app/components/rating-filter-buttons";
+import { DEFAULT_RATING_FILTER, calibratedRatingOf, matchesRatingFilter, normalizeRatingFilter, type RatingFilter } from "@/app/lib/ws2/rating-filter";
 
 type FeedStatus = "CONNECTING" | "LIVE" | "POLLING" | "OFFLINE";
 type ScannerMode = "LIVE" | "OFFLINE";
@@ -338,6 +340,8 @@ export default function Home() {
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("ALL");
   const [directionFilter, setDirectionFilter] =
     useState<DirectionFilter>("BOTH");
+  const [ratingFilter, setRatingFilter] = useState<RatingFilter>(DEFAULT_RATING_FILTER);
+  const [whaleRatings, setWhaleRatings] = useState<Record<string, { rating?: number | null; pullbackRating?: number | null; marketRating?: number | null }>>({});
   const [symbolCatalog, setSymbolCatalog] = useState<string[]>([]);
   const [inputError, setInputError] = useState<string | null>(null);
   const [accountEquity, setAccountEquity] = useState("10000");
@@ -442,6 +446,22 @@ export default function Home() {
     [],
   );
 
+  const loadWhaleRatings = useCallback(async () => {
+    try {
+      const data = await (await fetch("/api/ws2", { cache: "no-store" })).json() as { settings?: { ratingFilter?: string | number; ratingPlan?: string }; board?: Array<{ symbol: string; rating?: number | null; pullbackRating?: number | null; marketRating?: number | null }> };
+      if (data.settings) setRatingFilter(normalizeRatingFilter({ rating: data.settings.ratingFilter, plan: data.settings.ratingPlan }));
+      if (Array.isArray(data.board)) setWhaleRatings(Object.fromEntries(data.board.map(row => [row.symbol, row])));
+    } catch { /* ratings stay at the last known board */ }
+  }, []);
+  const saveRatingFilter = useCallback(async (next: RatingFilter) => {
+    setRatingFilter(next);
+    try {
+      const data = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "settings", ratingFilter: next.rating, ratingPlan: next.plan }) })).json() as { settings?: { ratingFilter?: string | number; ratingPlan?: string } };
+      if (data.settings) setRatingFilter(normalizeRatingFilter({ rating: data.settings.ratingFilter, plan: data.settings.ratingPlan }));
+    } catch { /* keep the local choice if the save fails */ }
+  }, []);
+  useEffect(() => { void loadWhaleRatings(); }, [loadWhaleRatings]);
+
   const startWhaleHandoff = useCallback(async (rows: ScannerRow[], runId: number) => {
     if (whaleRunRef.current === runId) return;
     const candidates = scannerPairsForWhales(rows);
@@ -456,11 +476,12 @@ export default function Home() {
     try {
       const result = await submitScannerPairs(candidates, fetch, { onProgress: show, isCurrent: () => whaleRunRef.current === runId });
       show(result, result.pending === 0);
+      void loadWhaleRatings();
     } catch { setWhaleHandoffStatus("Whale hand-off was queued on the server. Refresh the whale board; remaining pairs continue without this page."); }
     finally {
       if (whaleRunRef.current === runId) { whaleRunRef.current = null; setWhaleHandoffBusy(false); }
     }
-  }, []);
+  }, [loadWhaleRatings]);
 
   const runScan = useCallback(async () => {
     scanController.current?.abort();
@@ -1195,7 +1216,8 @@ export default function Home() {
     const riskMatches = riskFilter === "ALL" || row.riskBand === riskFilter;
     const directionMatches =
       directionFilter === "BOTH" || row.bias === directionFilter;
-    return riskMatches && directionMatches;
+    const ratingMatches = matchesRatingFilter(whaleRatings[row.symbol], ratingFilter);
+    return riskMatches && directionMatches && ratingMatches;
   });
   const riskCounts = scannerRows.reduce(
     (counts, row) => {
@@ -1902,6 +1924,10 @@ export default function Home() {
                   )}
                 </div>
               </div>
+              <div className="rounded-2xl border border-fuchsia-300/20 bg-fuchsia-300/[0.04] p-3">
+                <RatingFilterButtons filter={ratingFilter} onChange={next => void saveRatingFilter(next)} />
+                <p className="mt-2 text-xs text-slate-500">Scanner rows use the Whale System 2 calibrated rating after whale analysis. Default minimum is 7/10. Pullback and market are judged separately. Unrated rows stay hidden until you choose All ratings.</p>
+              </div>
 
               <div className="space-y-2">
                 <div className="hidden grid-cols-[1.2fr_0.7fr_0.6fr_0.65fr_0.8fr_1.1fr_0.6fr_0.7fr_1.1fr_24px] gap-3 px-4 text-xs text-slate-500 lg:grid">{["Symbol", "Direction", "TA", "Rating", "Risk", "Setup", "Net R¹", "Entry", "BTC link", ""].map((label,index)=><span key={index}>{label}</span>)}</div>
@@ -1923,6 +1949,7 @@ export default function Home() {
                         active={row.symbol === symbol}
                         live={scannerLive}
                         equity={equity}
+                        calibratedRating={calibratedRatingOf(whaleRatings[row.symbol] ?? {}, ratingFilter.plan === "market" ? "market" : ratingFilter.plan === "pullback" ? "pullback" : "lead")}
                         onTrade={mode => requestTrade(row, mode)}
                         onSelect={() => {
                           selectScannerRecommendation(row);
@@ -1931,7 +1958,7 @@ export default function Home() {
                       />
                     ))}
               </div>
-              {riskFilter === "ALL" && directionFilter === "BOTH" && pendingMarkets.map(item => <div key={item.symbol} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] px-4 py-3 text-sm"><span className="font-mono text-slate-300">{item.symbol} · {formatPrice(item.lastPrice)}</span><span className="text-xs text-slate-500">{scanFailures[item.symbol] ? "Data unavailable · ungraded · retry next scan" : "Analysis queued · ungraded"}</span></div>)}
+              {riskFilter === "ALL" && directionFilter === "BOTH" && ratingFilter.rating === "ALL" && pendingMarkets.map(item => <div key={item.symbol} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] px-4 py-3 text-sm"><span className="font-mono text-slate-300">{item.symbol} · {formatPrice(item.lastPrice)}</span><span className="text-xs text-slate-500">{scanFailures[item.symbol] ? "Data unavailable · ungraded · retry next scan" : "Analysis queued · ungraded"}</span></div>)}
               <p className="text-xs text-slate-500">¹ Net R subtracts current spread only; fees, slippage and funding can reduce returns further. {pendingMarkets.length} ungraded markets remain in All; no rating is invented for missing data.</p>
               {!scannerRunning && !filteredRows.length && !pendingMarkets.length ? (
                 <div className="rounded-2xl border border-dashed border-white/[0.08] py-12 text-center">

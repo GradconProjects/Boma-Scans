@@ -1,33 +1,57 @@
 import { fmt, type Levels, type Side } from "@/app/lib/ws2/engine";
 import type { Ws2Rated } from "@/app/lib/ws2/rating";
+import { DEFAULT_RATING_FILTER, calibratedRatingOf, planRatingLabel, type RatingFilter } from "@/app/lib/ws2/rating-filter";
 
-export function ws2EntryPlanLines(reading: Ws2Rated, side: Side | null = reading.side): string[] {
+const usd = (value: number) => "$" + (value >= 1000 ? Math.round(value).toLocaleString("en-AU") : value.toFixed(2));
+
+/** Show the R multiple once. Strategy sources already start with "1.5R" or "2R". */
+export function targetRewardText(target: { r: number; source: string }) {
+  const rLabel = target.r + "R";
+  const source = (target.source ?? "").trim();
+  if (!source) return rLabel;
+  if (source === rLabel || source.startsWith(rLabel + " ") || source.startsWith(rLabel + " ·") || source.startsWith(rLabel + "·")) return source;
+  return rLabel + " · " + source;
+}
+
+function planBlock(reading: Ws2Rated, side: Side, kind: "pullback" | "market", plan: Levels | null | undefined, filter: RatingFilter): string[] {
+  const heading = kind === "pullback"
+    ? "📍 PULLBACK ENTRY (" + side + ")"
+    : (reading.status === "ENTRY READY" ? "📍 MARKET ENTRY NOW (" : "📍 MARKET ENTRY · " + reading.status + " (") + side + ")";
+  const lines = [
+    heading,
+    kind === "pullback"
+      ? "Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."
+      : "Recalculated from the current price with its own stop and targets. Only for ENTRY READY.",
+  ];
+  if (kind === "market" && reading.status !== "ENTRY READY") {
+    lines.push("⏸ Inactive plan · " + reading.status + " · not an instruction to enter.");
+  }
+  const rating = calibratedRatingOf({ ...reading, side }, kind);
+  if (!plan) {
+    lines.push("No supported plan available. Do not substitute the other entry's levels.");
+    lines.push(planRatingLabel(kind, rating, filter));
+    return lines;
+  }
+  lines.push("👉 Entry " + fmt(plan.entryLow) + " – " + fmt(plan.entryHigh));
+  lines.push("❌ Stop " + fmt(plan.stop) + " (" + plan.stopAtr + " ATR, " + (Math.abs(plan.entry - plan.stop) / plan.entry * 100).toFixed(2) + "%)");
+  if (!plan.targets.length) lines.push("No supported profit ladder for this plan. Wait; no profit targets are invented.");
+  for (const [i, target] of plan.targets.entries()) {
+    lines.push("🎯 TP" + (i + 1) + " " + fmt(target.price) + " · " + targetRewardText(target) +
+      (target.exitPct === undefined ? "" : " | close " + target.exitPct.toFixed(1) + "%"));
+  }
+  lines.push("⚖️ Weighted reward " + plan.weightedR + "R across the available targets. This is a planned scenario, not an expected return.");
+  const size = plan.size;
+  lines.push("💰 If it activates (" + side + "): risk " + usd(size.riskUsd) + " → quantity " + size.qty.toFixed(3) + " · notional " + usd(size.notional) + " · margin " + usd(size.margin) + " · est. liquidation " + fmt(size.estLiquidation) + " " + (size.liquidationSafe ? "(safely beyond the stop)" : "⚠️ too close to the stop: lower the leverage"));
+  lines.push(planRatingLabel(kind, rating, filter));
+  return lines;
+}
+
+export function ws2EntryPlanLines(reading: Ws2Rated, side: Side | null = reading.side, filter: RatingFilter = DEFAULT_RATING_FILTER): string[] {
   if (!side) return ["No directional entry plan is available."];
   const plans = reading.plans?.[side];
-  const lines: string[] = [];
-  const money = (value: number) => "$" + value.toFixed(2);
-  function add(label: string, plan: Levels | null | undefined, kind: "pullback" | "market") {
-    lines.push("", label + " (" + side + ")");
-    lines.push(kind === "pullback"
-      ? "Wait for price to enter this zone. Cancel if the stop trades first."
-      : "Recalculated from the current price, with its own stop and targets. Follow the analysis verdict; levels alone do not authorise entry.");
-    if (!plan) { lines.push("No supported plan available. Do not substitute the other entry's levels."); return; }
-    lines.push("Entry: " + fmt(plan.entryLow) + " - " + fmt(plan.entryHigh));
-    lines.push("Stop: " + fmt(plan.stop) + " (" + (Math.abs(plan.entry - plan.stop) / plan.entry * 100).toFixed(2) + "%)");
-    if (!plan.targets.length) lines.push("No supported profit ladder for this plan. Wait; no profit targets are invented.");
-    for (const [i, target] of plan.targets.entries()) {
-      lines.push("TP" + (i + 1) + ": " + fmt(target.price) + " | " + target.r.toFixed(2) + "R | " + target.source +
-        (target.exitPct === undefined ? "" : " | close " + target.exitPct.toFixed(1) + "%"));
-    }
-    if (plan.targets.length) lines.push("Management: take half at 1.5R and move the stop to entry; close the rest at 2R.");
-    lines.push("Planned weighted reward: " + plan.weightedR.toFixed(2) + "R. A scenario, not an expected return or guarantee.");
-    const rating = reading.calibration?.ratings?.[side!]?.[kind];
-    if (rating) lines.push("Model rating: " + rating.rating + "/10");
-    const size = plan.size;
-    lines.push("Risk " + money(size.riskUsd) + " | quantity " + size.qty.toFixed(3) + " | notional " + money(size.notional) + " | margin " + money(size.margin));
-    lines.push("Estimated liquidation: " + fmt(size.estLiquidation) + (size.liquidationSafe ? "" : " | WARNING: too close to stop; lower leverage."));
-  }
-  add("PULLBACK ENTRY", plans?.pullback, "pullback");
-  add(reading.status === "ENTRY READY" ? "MARKET ENTRY NOW" : "MARKET ENTRY PLAN - " + reading.status, plans?.market, "market");
-  return lines;
+  return [
+    ...planBlock(reading, side, "pullback", plans?.pullback, filter),
+    "",
+    ...planBlock(reading, side, "market", plans?.market, filter),
+  ];
 }

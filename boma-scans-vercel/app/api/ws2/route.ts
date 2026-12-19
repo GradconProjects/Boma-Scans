@@ -8,6 +8,8 @@ import { summarise } from "@/app/lib/ws2/outcomes";
 import { WS2_SOURCES } from "@/app/lib/ws2/registry";
 import { WS2_THRESHOLDS, WS2_WEIGHTS } from "@/app/lib/ws2/engine";
 import { WS2_CALIBRATION, WS2_COMPARISON } from "@/app/lib/ws2/calibrated";
+import type { RatingChoice, RatingPlan } from "@/app/lib/ws2/rating-filter";
+import type { Ws2Settings } from "@/app/server/ws2/gather";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -26,11 +28,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const user = await getOwnerUser(); if (!user) return reply({ error: "Sign in at /login." }, 401);
   if (request.headers.get("origin") && request.headers.get("origin") !== request.nextUrl.origin) return reply({ error: "Origin rejected." }, 403);
-  const body = await request.json().catch(() => ({})) as { action?: string; coin?: string; watch?: string[]; alerts?: boolean; universe?: number; equity?: number; riskPct?: number; leverage?: number };
+  const body = await request.json().catch(() => ({})) as { action?: string; coin?: string; watch?: string[]; alerts?: boolean; universe?: number; equity?: number; riskPct?: number; leverage?: number; ratingFilter?: string | number; ratingPlan?: string; limitTelegramByRating?: boolean };
   if (body.action === "analyse") {
     const coin = String(body.coin ?? "").replace(/[^A-Za-z0-9]/g, ""); if (!coin) return reply({ error: "Which coin?" }, 400);
     try { const { result } = await analyseWs2(coin); const telegram = await sendWs2Analyses([result], request.nextUrl.origin, "manual"); return reply({ result, telegram }); } catch (error) { return reply({ error: error instanceof Error ? error.message : "Analysis failed." }, 502); }
   }
-  if (body.action === "settings") return reply({ settings: await saveWs2Settings(body) });
+  if (body.action === "settings") return reply({ settings: await saveWs2Settings({ ...body, ratingFilter: body.ratingFilter as RatingChoice | undefined, ratingPlan: body.ratingPlan as RatingPlan | undefined } as Partial<Ws2Settings>) });
   return reply({ error: "Unknown action." }, 400);
 }
