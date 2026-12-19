@@ -26,7 +26,7 @@ import {
 import { logWs2, readWs2, saveBoardRows, ws2Settings } from "@/app/server/ws2/store";
 import type { Ws2Settings } from "@/app/server/ws2/gather";
 import { sendWs2Analyses } from "@/app/server/ws2-telegram";
-import { enqueueScannerPairs, processScannerWhaleQueue, scannerPairsFromRows, type ScannerWhaleCandidate } from "@/app/server/scanner-whale-handoff";
+import { enqueueScannerPairs, processScannerWhaleQueue, scannerSignalsFromRows, type ScannerWhaleCandidate } from "@/app/server/scanner-whale-handoff";
 
 export type PipelineSignalReport = {
   symbol: string;
@@ -67,7 +67,7 @@ export type PipelineDeps = {
     universe: number;
     scanned: number;
     skippedForTime: number;
-    signals: Array<{ symbol: string; side?: "LONG" | "SHORT"; bias?: "LONG" | "SHORT"; demo?: boolean }>;
+    signals: ScannerRow[];
     errors: string[];
   }>;
   analyseWithWs2: (symbol: string, settings: Ws2Settings, now: number) => Promise<Ws2Rated>;
@@ -211,8 +211,8 @@ const DEFAULT_DEPS: PipelineDeps = {
 /**
  * Server-side pipeline with no browser required:
  * 1. Scan every liquid pair the scanner would display.
- * 2. Queue every successfully scanned pair for Whale System 2.
- * 3. Analyse as many as the time budget allows and send every completed report to Telegram.
+ * 2. Queue only scanner signals for Whale System 2.
+ * 3. Analyse as many as the time budget allows and send screenshot reports that meet the rating filter.
  * Remaining pairs stay queued for later cron runs. Signals only: never places orders.
  */
 export async function runWs2ScannerPipeline(
@@ -250,7 +250,7 @@ export async function runWs2ScannerPipeline(
     deadlineMs: started + Math.round(budgetMs * 0.55),
   });
 
-  const candidates: ScannerWhaleCandidate[] = scannerPairsFromRows(scan.signals);
+  const candidates: ScannerWhaleCandidate[] = scannerSignalsFromRows(scan.signals, settings.equity, true, now);
   const errors = [...scan.errors];
   const analysed: PipelineSignalReport[] = [];
   let sent = 0;
@@ -279,12 +279,10 @@ export async function runWs2ScannerPipeline(
     readOwnerRecord: d.readRecord,
   };
 
-  const queued = candidates.length
-    ? await enqueueScannerPairs(candidates, options.origin, { source: "server", persist: !dryRun }, handoffDeps)
-    : { at: now, source: "server" as const, origin: options.origin, requested: [], pending: [], analysed: [], sent: 0, errors: [] };
+  const queued = await enqueueScannerPairs(candidates, options.origin, { source: "server", persist: !dryRun }, handoffDeps);
 
   const remaining = Math.max(8_000, budgetMs - (Date.now() - started));
-  const processed = candidates.length
+  const processed = queued.pending.length
     ? await processScannerWhaleQueue(options.origin, { persist: !dryRun, send: !dryRun, budgetMs: remaining, queue: queued }, handoffDeps)
     : { analysed: [], sent: 0, pending: 0, errors: [], readings: [] as Ws2Rated[] };
 

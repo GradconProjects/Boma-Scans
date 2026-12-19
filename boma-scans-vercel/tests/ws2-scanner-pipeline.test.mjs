@@ -145,13 +145,56 @@ function makeWs2(overrides = {}) {
   };
 }
 
-test("telegram policy allows ws2:scanner:* in ENTRIES_ONLY mode", () => {
+test("telegram policy does not send scanner entry pushes", () => {
   const decision = policy.telegramDecision("ws2:scanner:SOLUSDT:LONG:40000", {
     mode: "ENTRIES_ONLY",
     enteredCoins: [],
   });
-  assert.equal(decision.send, true);
+  assert.equal(decision.send, false);
 });
+
+function makeScannerRow(overrides = {}) {
+  const at = overrides.analyzedAt ?? NOW;
+  return {
+    analyzedAt: at,
+    flexibility: "STRICT",
+    style: "DAY",
+    symbol: "SOLUSDT",
+    bias: "LONG",
+    direction: "LONG",
+    decision: "SETUP",
+    entryReady: true,
+    setupType: "BREAKOUT",
+    setupThreshold: 70,
+    score: 90,
+    entryQuality: 90,
+    ratingScore: 90,
+    riskBand: "MEDIUM",
+    regime: "TRENDING",
+    trendFrames: 3,
+    rr: 3,
+    netRewardR: 2.99,
+    targetReliability: 75,
+    structuralTargets: 3,
+    executionCostR: 0.01,
+    spreadCostLimitR: 0.2,
+    turnover: 500_000_000,
+    exchangeMaxLeverage: 10,
+    quantityStep: 0.001,
+    minOrderQty: 0.001,
+    minNotionalValue: 5,
+    riskMultiplier: 0.5,
+    atrPct: 1.2,
+    adx: 28,
+    entry: 100,
+    stop: 99,
+    price: 100,
+    demo: false,
+    entryChecks: [{ id: "structure", label: "Structure", required: true, status: "PASS", weight: 1, detail: "Confirmed" }],
+    btcRelationship: { divergenceVerdict: "ACCEPT" },
+    ...overrides,
+  };
+}
 
 test("bridge formats WS2 agreement, scanner entry/stop/targets, and WS2 link", () => {
   const sig = makeSignal();
@@ -202,21 +245,21 @@ test("bridge handles WS2 disagreement and low rating by still sending with clear
   assert.match(text, /Whale System 2 disagrees with the scanner's SHORT/);
 });
 
-test("pipeline analyses every scanned pair with WS2 first and sends LONG and SHORT reports equally", async () => {
+test("pipeline analyses only scanner signals and sends LONG and SHORT reports equally", async () => {
   const records = new Map();
   const delivered = [];
   const ws2Order = [];
 
-  const longSig = makeSignal({ symbol: "SOLUSDT", side: "LONG" });
-  const shortSig = makeSignal({ symbol: "WIFUSDT", side: "SHORT", entry: 1.42, stop: 1.49 });
-  const watching = makeSignal({ symbol: "BTCUSDT", side: "LONG", decision: "WATCH" });
+  const longSig = makeScannerRow({ symbol: "SOLUSDT", direction: "LONG", bias: "LONG" });
+  const shortSig = makeScannerRow({ symbol: "WIFUSDT", direction: "SHORT", bias: "SHORT", entry: 1.42, stop: 1.49 });
+  const watching = makeScannerRow({ symbol: "BTCUSDT", direction: "LONG", bias: "LONG", decision: "WATCH", entryReady: false });
 
   const makeDeps = (signals) => ({
     scanSignals: async () => ({ universe: 60, scanned: 60, skippedForTime: 0, signals, errors: [] }),
     analyseWithWs2: async (symbol) => {
       ws2Order.push("ws2:" + symbol);
       const signal = signals.find(item => item.symbol === symbol);
-      return makeWs2({ coin: symbol.replace("USDT", ""), symbol, side: signal.side, status: symbol === "BTCUSDT" ? "WATCHING" : "ENTRY READY", at: NOW + ws2Order.length });
+      return makeWs2({ coin: symbol.replace("USDT", ""), symbol, side: signal.direction, status: "ENTRY READY", at: NOW + ws2Order.length });
     },
     saveWs2Readings: async () => undefined,
     loadWs2Settings: async () => ({ watch: [], alerts: true, universe: 40, equity: 10000, riskPct: 0.5, leverage: 5, feePct: 0.055, slippagePct: 0.02 }),
@@ -231,11 +274,11 @@ test("pipeline analyses every scanned pair with WS2 first and sends LONG and SHO
   });
 
   const run1 = await pipeline.runWs2ScannerPipeline({ origin: "https://boma-scans.vercel.app", now: NOW }, makeDeps([longSig, shortSig, watching]));
-  assert.equal(run1.sent, 3);
-  assert.equal(run1.analysed.length, 3);
-  assert.equal(run1.qualified, 3);
-  assert.ok(ws2Order.filter(item => item.startsWith("ws2:")).length === 3);
-  assert.ok(delivered.some(event => event.lines.join("\n").includes("WATCHING")));
+  assert.equal(run1.sent, 2);
+  assert.equal(run1.analysed.length, 2);
+  assert.equal(run1.qualified, 2);
+  assert.deepEqual(ws2Order.filter(item => item.startsWith("ws2:")).sort(), ["ws2:SOLUSDT", "ws2:WIFUSDT"]);
+  assert.ok(!delivered.some(event => event.symbol === "BTCUSDT"));
   assert.ok(delivered.every(event => policy.telegramDecision(event.key, { mode: "ENTRIES_ONLY", enteredCoins: [] }).send));
 });
 
@@ -273,7 +316,7 @@ test("dryRun analyses with WS2 and produces Telegram message without sending or 
   const res = await pipeline.runWs2ScannerPipeline(
     { origin: "https://boma-scans.vercel.app", dryRun: true, now: NOW },
     {
-      scanSignals: async () => ({ universe: 60, scanned: 60, skippedForTime: 0, signals: [makeSignal()], errors: [] }),
+      scanSignals: async () => ({ universe: 60, scanned: 60, skippedForTime: 0, signals: [makeScannerRow()], errors: [] }),
       analyseWithWs2: async () => realWs2,
       saveWs2Readings: async () => { writeCalled = true; },
       loadWs2Settings: async () => ({ watch: [], alerts: true, universe: 40, equity: 10000, riskPct: 0.5, leverage: 5, feePct: 0.055, slippagePct: 0.02 }),
@@ -296,17 +339,31 @@ test("dryRun analyses with WS2 and produces Telegram message without sending or 
 
 const whaleDelivery = loadTs("app/server/ws2-telegram.ts");
 
-for (const source of ["manual", "automatic"]) {
+test("automatic universe whale analysis is not sent to Telegram", async () => {
+  let delivered = 0;
+  const result = await whaleDelivery.sendWs2Analyses([makeWs2()], "https://example.com", "automatic", {
+    telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
+    ws2RatedLines: reading => [reading.headline],
+    deliverEvents: async (_config, batch) => { delivered += batch.length; return { sent: batch.length, errors: [], filtered: 0 }; },
+  });
+  assert.equal(result.sent, 0);
+  assert.equal(delivered, 0);
+});
+
+for (const source of ["manual", "scanner"]) {
   test(source + " whale analysis sends every completed result with its real verdict", async () => {
     const events = [];
     const result = await whaleDelivery.sendWs2Analyses([
-      makeWs2(),
+      makeWs2({ symbol: "AAAUSDT", coin: "AAA" }),
       makeWs2({ symbol: "WIFUSDT", coin: "WIF", side: "SHORT" }),
-      ...["WATCHING", "NO TRADE", "AWAITING PULLBACK", "DATA UNAVAILABLE"].map(status => makeWs2({ status })),
-      makeWs2({ side: null }),
+      ...["WATCHING", "NO TRADE", "AWAITING PULLBACK", "DATA UNAVAILABLE"].map((status, index) => makeWs2({ status, symbol: "COIN" + index + "USDT", coin: "COIN" + index })),
+      makeWs2({ side: null, symbol: "NILUSDT", coin: "NIL" }),
     ], "https://boma-scans.vercel.app", source, {
       telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
       loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
+      loadCooldown: async () => ({}),
+      saveCooldown: async () => {},
       ws2RatedLines: reading => [reading.headline],
       deliverEvents: async (_config, batch) => {
         events.push(...batch);
@@ -318,7 +375,7 @@ for (const source of ["manual", "automatic"]) {
     assert.equal(events.length, 7);
     for (const event of events) {
       assert.equal(policy.telegramDecision(event.key, { mode: "ENTRIES_ONLY", enteredCoins: [] }).send, true);
-      assert.match(event.lines.join("\n"), /Whale analysis report/);
+      assert.equal(event.buttons[0].data, "rating");
     }
   });
 }
@@ -353,8 +410,9 @@ test("scanner pipeline reports completed non-entry and opposing analyses but not
   const readings = [makeWs2({ status: "NO TRADE" }), makeWs2({ side: "SHORT" }), null];
   for (const reading of readings) {
     let deliveries = 0;
-    const result = await pipeline.runWs2ScannerPipeline({ origin: "https://example.com" }, {
-      scanSignals: async () => ({ universe: 1, scanned: 1, skippedForTime: 0, signals: [makeSignal()], errors: [] }),
+    const at = Date.now();
+    const result = await pipeline.runWs2ScannerPipeline({ origin: "https://example.com", now: at }, {
+      scanSignals: async () => ({ universe: 1, scanned: 1, skippedForTime: 0, signals: [makeScannerRow({ analyzedAt: at })], errors: [] }),
       analyseWithWs2: async () => { if (!reading) throw new Error("unavailable"); return reading; },
       saveWs2Readings: async () => {},
       loadWs2Settings: async () => ({ equity: 10000 }),
@@ -490,13 +548,14 @@ test("scanner hand-off route requires owner authentication, same origin and vali
 });
 
 
-test("all live scanner rows reach whales without shortlist, risk-sizing or entry gates", async () => {
+test("only scanner signals reach whales, including qualified longs and shorts", async () => {
   const rows = [
-    { symbol: "SOLUSDT", bias: "LONG", demo: false, decision: "WATCH", entryReady: false },
-    { symbol: "WIFUSDT", bias: "SHORT", demo: false, decision: "SKIP", riskBand: "HIGH", rr: 0.2 },
-    { symbol: "BTCUSDT", bias: "LONG", demo: true },
+    makeScannerRow({ symbol: "SOLUSDT", direction: "LONG", bias: "LONG" }),
+    makeScannerRow({ symbol: "WIFUSDT", direction: "SHORT", bias: "SHORT", entry: 1.42, stop: 1.49 }),
+    makeScannerRow({ symbol: "BTCUSDT", direction: "LONG", bias: "LONG", decision: "WATCH", entryReady: false }),
+    makeScannerRow({ symbol: "ETHUSDT", demo: true }),
   ];
-  const pairs = browserHandoff.scannerPairsForWhales(rows);
+  const pairs = browserHandoff.scannerPairsForWhales(rows, 10_000, true, NOW);
   assert.deepEqual(pairs, [{ symbol: "SOLUSDT", side: "LONG" }, { symbol: "WIFUSDT", side: "SHORT" }]);
   const progress = [];
   const result = await browserHandoff.submitScannerPairs(pairs, async (_url, options) => {
@@ -517,27 +576,27 @@ test("authentication failures stop scanner hand-off rather than silently retryin
   assert.equal(calls, 1); assert.equal(result.analysed, 0); assert.match(result.errors[0], /Sign in/);
 });
 
-test("automatic hand-off includes every successfully scanned pair, including watching and non-entry rows", async () => {
+test("automatic hand-off queues only scanner signals and leaves watching rows out", async () => {
   const rows = [
-    { symbol: "SOLUSDT", bias: "LONG", demo: false, decision: "WATCH" },
-    { symbol: "WIFUSDT", bias: "SHORT", demo: false, decision: "SKIP" },
-    { symbol: "BTCUSDT", bias: "LONG", demo: false, decision: "TAKE" },
-    { symbol: "ETHUSDT", bias: "LONG", demo: true },
+    makeScannerRow({ symbol: "SOLUSDT", direction: "LONG", bias: "LONG" }),
+    makeScannerRow({ symbol: "WIFUSDT", direction: "SHORT", bias: "SHORT", entry: 1.42, stop: 1.49 }),
+    makeScannerRow({ symbol: "BTCUSDT", decision: "WATCH", entryReady: false }),
+    makeScannerRow({ symbol: "ETHUSDT", demo: true }),
   ];
-  assert.deepEqual(scannerHandoff.scannerPairsFromRows(rows).map(pair => pair.symbol), ["SOLUSDT", "WIFUSDT", "BTCUSDT"]);
+  assert.deepEqual(scannerHandoff.scannerPairsFromRows(rows, 10_000, true, NOW).map(pair => pair.symbol), ["SOLUSDT", "WIFUSDT"]);
   const analysed = [];
   const sent = [];
-  const result = await scannerHandoff.handoffScannerPairs(scannerHandoff.scannerPairsFromRows(rows), "https://example.com", {
+  const result = await scannerHandoff.handoffScannerPairs(scannerHandoff.scannerPairsFromRows(rows, 10_000, true, NOW), "https://example.com", {
     ws2Settings: async () => ({}),
-    readWs2: async symbol => { analysed.push(symbol); return makeWs2({ symbol, status: symbol === "BTCUSDT" ? "ENTRY READY" : "WATCHING", side: symbol === "WIFUSDT" ? "SHORT" : "LONG" }); },
+    readWs2: async symbol => { analysed.push(symbol); return makeWs2({ symbol, status: "ENTRY READY", side: symbol === "WIFUSDT" ? "SHORT" : "LONG" }); },
     saveBoardRows: async () => {},
     logWs2: async () => {},
     sendWs2Analyses: async results => { sent.push(...results); return { sent: results.length, errors: [], filtered: 0 }; },
   });
-  assert.deepEqual(analysed.sort(), ["BTCUSDT", "SOLUSDT", "WIFUSDT"]);
-  assert.equal(result.analysed.length, 3);
-  assert.equal(sent.length, 3);
-  assert.ok(sent.some(reading => reading.status === "WATCHING"));
+  assert.deepEqual(analysed.sort(), ["SOLUSDT", "WIFUSDT"]);
+  assert.equal(result.analysed.length, 2);
+  assert.equal(sent.length, 2);
+  assert.ok(!analysed.includes("BTCUSDT"));
 });
 
 test("a later scan keeps earlier pending pairs queued without duplicating symbols", async () => {
@@ -570,11 +629,53 @@ test("a later scan keeps earlier pending pairs queued without duplicating symbol
     { symbol: "EEEUSDT", side: "LONG" },
   ];
   const merged = await scannerHandoff.enqueueScannerPairs(laterScan, "https://example.com", { persist: true, source: "server" }, deps);
-  assert.deepEqual(merged.pending.map(pair => pair.symbol), ["CCCUSDT", "DDDUSDT", "EEEUSDT"]);
+  assert.deepEqual(merged.pending.map(pair => pair.symbol), ["CCCUSDT", "EEEUSDT"]);
   assert.equal(merged.pending.find(pair => pair.symbol === "CCCUSDT").side, "SHORT");
   assert.equal(merged.pending.filter(pair => pair.symbol === "CCCUSDT").length, 1);
   const stored = JSON.parse(records.get(scannerHandoff.SCANNER_WHALE_QUEUE_KEY));
-  assert.deepEqual(stored.pending.map(pair => pair.symbol), ["CCCUSDT", "DDDUSDT", "EEEUSDT"]);
+  assert.deepEqual(stored.pending.map(pair => pair.symbol), ["CCCUSDT", "EEEUSDT"]);
+});
+
+test("queued pairs that are not scanner signals are dropped and not sent", async () => {
+  const records = new Map();
+  const analysed = [];
+  let sends = 0;
+  const deps = {
+    ws2Settings: async () => ({}),
+    readWs2: async symbol => { analysed.push(symbol); return makeWs2({ symbol }); },
+    saveBoardRows: async () => {},
+    logWs2: async () => {},
+    sendWs2Analyses: async results => { sends += results.length; return { sent: results.length, errors: [], filtered: 0 }; },
+    readOwnerRecord: async key => records.get(key) ?? null,
+    writeOwnerRecord: async (key, value) => { records.set(key, value); },
+  };
+  records.set(scannerHandoff.SCANNER_WHALE_QUEUE_KEY, JSON.stringify({
+    at: NOW, source: "browser", origin: "https://example.com",
+    requested: [{ symbol: "BTCUSDT", side: "LONG" }, { symbol: "ETHUSDT", side: "SHORT" }],
+    pending: [{ symbol: "BTCUSDT", side: "LONG" }, { symbol: "ETHUSDT", side: "SHORT" }],
+    analysed: [], sent: 0, errors: [],
+  }));
+  const dropped = await scannerHandoff.processScannerWhaleQueue("https://example.com", { persist: true, send: true }, deps);
+  assert.equal(dropped.pending, 0);
+  assert.equal(analysed.length, 0);
+  assert.equal(sends, 0);
+  const stored = JSON.parse(records.get(scannerHandoff.SCANNER_WHALE_QUEUE_KEY));
+  assert.equal(stored.pending.length, 0);
+  assert.equal(stored.signalOnly, true);
+});
+
+test("scanner page renders the calibrated rating filter outside the collapsed opportunities section", () => {
+  const page = readFileSync(path.resolve(ROOT, "app/page.tsx"), "utf8");
+  const filterAt = page.indexOf("<RatingFilterButtons");
+  const collapsedAt = page.indexOf('id="opportunities"');
+  assert.ok(filterAt > 0 && collapsedAt > filterAt);
+  assert.match(page, /scannerPairsForWhales\(rows, Math\.max\(0, Number\(accountEquity\) \|\| 0\), live\)/);
+});
+
+test("ws2 cron source does not send universe analyses to Telegram", () => {
+  const cron = readFileSync(path.resolve(ROOT, "app/api/cron/ws2/route.ts"), "utf8");
+  assert.equal(cron.includes("sendWs2Analyses"), false);
+  assert.match(cron, /sent: 0/);
 });
 
 test("queued scanner pairs continue on the server after the browser stops, and dry runs neither persist nor send", async () => {

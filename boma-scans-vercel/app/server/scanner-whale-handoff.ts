@@ -2,12 +2,15 @@ import { writeOwnerRecord, readOwnerRecord } from "@/app/server/telegram-deliver
 import { readWs2, saveBoardRows, logWs2, ws2Settings } from "@/app/server/ws2/store";
 import { sendWs2Analyses } from "@/app/server/ws2-telegram";
 import type { Ws2Rated } from "@/app/lib/ws2/rating";
+import type { ScannerRow } from "@/app/lib/chatgpt-scanner/market";
+import { scannerSignalCandidates } from "@/app/lib/chatgpt-scanner/recommendations";
 
 export type ScannerWhaleCandidate = { symbol: string; side: "LONG" | "SHORT" };
 export type ScannerWhaleQueue = {
   at: number;
   source: "browser" | "server" | "scanner";
   origin: string;
+  signalOnly?: boolean;
   requested: ScannerWhaleCandidate[];
   pending: ScannerWhaleCandidate[];
   analysed: Array<{ symbol: string; side: string | null; status: string }>;
@@ -31,16 +34,13 @@ export function parseScannerWhaleCandidates(value: unknown): ScannerWhaleCandida
   return [...unique.values()];
 }
 
-export function scannerPairsFromRows(rows: Array<{ symbol?: string; bias?: string; side?: string; demo?: boolean }>): ScannerWhaleCandidate[] {
-  const unique = new Map<string, ScannerWhaleCandidate>();
-  for (const row of rows) {
-    if (row.demo) continue;
-    const symbol = String(row.symbol ?? "");
-    const side = row.side === "SHORT" || row.bias === "SHORT" ? "SHORT" : row.side === "LONG" || row.bias === "LONG" ? "LONG" : null;
-    if (!side || !/^[A-Z0-9]{2,24}USDT$/.test(symbol) || unique.has(symbol)) continue;
-    unique.set(symbol, { symbol, side });
-  }
-  return [...unique.values()];
+/** Keep the old name for callers, but only scanner signals are returned. */
+export function scannerPairsFromRows(rows: ScannerRow[], equity = 10_000, live = true, now = Date.now()): ScannerWhaleCandidate[] {
+  return scannerSignalCandidates(rows, equity, live, now);
+}
+
+export function scannerSignalsFromRows(rows: ScannerRow[], equity: number, live: boolean, now = Date.now()): ScannerWhaleCandidate[] {
+  return scannerSignalCandidates(rows, equity, live, now);
 }
 
 type HandoffDeps = {
@@ -102,17 +102,26 @@ export async function enqueueScannerPairs(
 ): Promise<ScannerWhaleQueue> {
   const persist = options.persist !== false;
   const previous = persist ? await readScannerWhaleQueue(deps) : null;
-  const pending = mergeCandidates(previous?.pending ?? [], candidates);
-  const requested = mergeCandidates(previous?.requested ?? previous?.pending ?? [], candidates);
+  const current = previous?.signalOnly === true ? previous : null;
+  const allowed = new Set(candidates.map(candidate => candidate.symbol));
+  const unfinished = (current?.pending.length ?? 0) > 0;
+  const analysedSymbols = new Set((current?.analysed ?? []).map(item => item.symbol));
+  const pending = unfinished
+    ? mergeCandidates((current?.pending ?? []).filter(candidate => allowed.has(candidate.symbol)), candidates.filter(candidate => !analysedSymbols.has(candidate.symbol)))
+    : [...candidates];
+  const requested = unfinished
+    ? mergeCandidates((current?.requested ?? []).filter(candidate => allowed.has(candidate.symbol)), candidates)
+    : [...candidates];
   const queue: ScannerWhaleQueue = {
     at: Date.now(),
     source: options.source ?? "scanner",
     origin,
+    signalOnly: true,
     requested,
     pending,
-    analysed: previous?.analysed ?? [],
-    sent: previous?.sent ?? 0,
-    errors: previous?.errors ?? [],
+    analysed: unfinished ? (current?.analysed ?? []).filter(item => allowed.has(item.symbol)) : [],
+    sent: unfinished ? current?.sent ?? 0 : 0,
+    errors: unfinished ? current?.errors ?? [] : [],
   };
   await writeQueue(queue, deps, persist);
   return queue;
@@ -130,6 +139,16 @@ export async function processScannerWhaleQueue(
   const started = Date.now();
   const queue = options.queue ?? await readScannerWhaleQueue(deps);
   if (!queue) return emptyReport();
+  if (queue.signalOnly !== true) {
+    queue.pending = [];
+    queue.requested = [];
+    queue.analysed = [];
+    queue.sent = 0;
+    queue.errors = ["Dropped queued pairs that were not scanner signals."];
+    queue.signalOnly = true;
+    await writeQueue(queue, deps, persist);
+    return emptyReport();
+  }
   const settings = await deps.ws2Settings();
   const analysedNow: Ws2Rated[] = [];
   const errors: string[] = [];
@@ -144,14 +163,16 @@ export async function processScannerWhaleQueue(
       }
     }));
     const completed = results.filter((result): result is Ws2Rated => !!result);
-    analysedNow.push(...completed);
-    for (const result of completed) queue.analysed.push({ symbol: result.symbol, side: result.side, status: result.status });
-    if (completed.length) {
-      await deps.saveBoardRows(completed).catch(() => errors.push("Whale board could not be saved."));
-      await deps.logWs2(completed, settings).catch(() => errors.push("Whale log could not be saved."));
+    const already = new Set(queue.analysed.map(item => item.symbol));
+    const fresh = completed.filter(result => !already.has(result.symbol));
+    analysedNow.push(...fresh);
+    for (const result of fresh) queue.analysed.push({ symbol: result.symbol, side: result.side, status: result.status });
+    if (fresh.length) {
+      await deps.saveBoardRows(fresh).catch(() => errors.push("Whale board could not be saved."));
+      await deps.logWs2(fresh, settings).catch(() => errors.push("Whale log could not be saved."));
     }
-    if (send && completed.length) {
-      const telegram = await deps.sendWs2Analyses(completed, origin || queue.origin, "scanner");
+    if (send && fresh.length) {
+      const telegram = await deps.sendWs2Analyses(fresh, origin || queue.origin, "scanner");
       queue.sent += telegram.sent;
       errors.push(...telegram.errors);
     }

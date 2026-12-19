@@ -1,10 +1,11 @@
 import type { ScannerRow } from "@/app/lib/chatgpt-scanner/market";
+import { scannerSignalCandidates } from "@/app/lib/chatgpt-scanner/recommendations";
 export type WhaleCandidate = { symbol: string; side: "LONG" | "SHORT" };
 export type WhaleHandoffResult = { analysed: number; approved: number; excluded: number; sent: number; pending: number; errors: string[] };
 
-/** All successfully scanned live rows reach the whale board; shortlist and entry-ready filters do not control the hand-off. */
-export function scannerPairsForWhales(rows: Array<Pick<ScannerRow, "symbol" | "bias" | "demo">>): WhaleCandidate[] {
-  return rows.filter(row => !row.demo && /^[A-Z0-9]{2,24}USDT$/.test(row.symbol)).map(row => ({ symbol: row.symbol, side: row.bias }));
+/** Only scanner signals — qualified entry-ready long and short setups — are handed to Whale System 2. */
+export function scannerPairsForWhales(rows: ScannerRow[], accountEquity: number, live: boolean, now = Date.now()): WhaleCandidate[] {
+  return scannerSignalCandidates(rows, accountEquity, live, now);
 }
 
 async function readResult(response: Response): Promise<WhaleHandoffResult & { error?: string }> {
@@ -20,7 +21,7 @@ async function readResult(response: Response): Promise<WhaleHandoffResult & { er
   };
 }
 
-/** Queue every scanned pair on the server, then keep asking the server to finish. Closing the page does not drop the queue. */
+/** Queue scanner signals on the server, then keep asking the server to finish. Closing the page does not drop the queue. */
 export async function submitScannerPairs(candidates: WhaleCandidate[], post: typeof fetch = fetch,
   options: { onProgress?: (result: WhaleHandoffResult) => void; isCurrent?: () => boolean } = {}): Promise<WhaleHandoffResult> {
   const total: WhaleHandoffResult = { analysed: 0, approved: 0, excluded: 0, sent: 0, pending: candidates.length, errors: [] };

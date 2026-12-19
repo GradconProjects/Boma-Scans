@@ -123,3 +123,10 @@ export function getMediumRiskShortlist(
     rank: index + 1,
   }));
 }
+
+/** Scanner signals are the qualified entry-ready setups recorded by the signal list, longs and shorts alike. */
+export function scannerSignalCandidates(rows: ScannerRow[], accountEquity: number, live: boolean, now = Date.now()) {
+  return getMediumRiskShortlist(rows, accountEquity, live, Math.max(rows.length, 1), now)
+    .filter((pick) => pick.row.direction === "LONG" || pick.row.direction === "SHORT")
+    .map((pick) => ({ symbol: pick.row.symbol, side: pick.row.direction as "LONG" | "SHORT" }));
+}

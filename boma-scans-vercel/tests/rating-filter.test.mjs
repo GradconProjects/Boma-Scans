@@ -156,10 +156,12 @@ test("default 7/10 delivery keeps a report when one plan meets the minimum and s
     side: null,
     calibration: { ...reading().calibration, lead: null, ratings: { LONG: { pullback: null, market: null }, SHORT: { pullback: null, market: null } } },
   });
-  const result = await delivery.sendWs2Analyses([kept, dropped, unrated], "https://example.com", "automatic", {
+  const result = await delivery.sendWs2Analyses([kept, dropped, unrated], "https://example.com", "scanner", {
     telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
     loadRatingFilter: async () => ({ rating: 7, plan: "either" }),
-    ws2RatedLines: (item, chosen) => report.formatWs2TelegramReport(item, "automatic", chosen),
+    loadCooldown: async () => ({}),
+    saveCooldown: async () => {},
+    ws2RatedLines: (item, chosen) => report.formatWs2TelegramReport(item, "scanner", chosen),
     deliverEvents: async (_config, batch) => {
       events.push(...batch);
       return { sent: batch.length, errors: [], filtered: 0 };
@@ -174,7 +176,7 @@ test("default 7/10 delivery keeps a report when one plan meets the minimum and s
   assert.match(text, /Calibrated rating \(pullback\): 8\/10 · meets minimum 7\/10/);
   assert.match(text, /Calibrated rating \(market\): 5\/10 · below minimum 7\/10 · not treated as passing/);
   assert.match(text, /🚩 FLAGS · INFORMATION ONLY, NOTHING IS BLOCKED/);
-  assert.match(text, /Whale positions/);
+  assert.doesNotMatch(text, /WAIT FOR|MISSING DATA|Open in app|Whale analysis report/);
 });
 
 test("All ratings sends unrated completed analyses again", async () => {
@@ -183,6 +185,8 @@ test("All ratings sends unrated completed analyses again", async () => {
   const result = await delivery.sendWs2Analyses([unrated], "https://example.com", "scanner", {
     telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
     loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
+    loadCooldown: async () => ({}),
+    saveCooldown: async () => {},
     ws2RatedLines: item => [item.status],
     deliverEvents: async (_config, batch) => {
       events.push(...batch);
@@ -227,5 +231,28 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.doesNotMatch(full, /2R · 2R/);
   assert.match(full, /🎯 TP1 107\.500 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
   assert.match(full, /🎯 TP1 106\.000 · 1\.5R · close half, then stop to entry \| close 50\.0%/);
-  assert.ok(calibrated.ws2RatedLines(reading()).join("\n").includes("WHALE SYSTEM 2"));
+  assert.match(full, /SOL · SOLUSDT/);
+  assert.match(full, /💰 Position size:/);
+  for (const banned of ["WAIT FOR", "INVALID IF", "WHALES", "EXCHANGE TOP TRADERS", "RETAIL CROWD", "FUNDING", "OPEN INTEREST", "SQUEEZE", "BITCOIN", "IN PLAIN WORDS", "MISSING DATA", "Shadow mode", "Whale analysis report", "Both sides, for comparison", "Open in app"]) {
+    assert.equal(full.includes(banned), false, banned);
+  }
+});
+
+test("the same scanner pair is not resent during the 12 hour cooldown", async () => {
+  const cooldown = {};
+  const events = [];
+  const deps = {
+    telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
+    loadCooldown: async () => ({ ...cooldown }),
+    saveCooldown: async value => { Object.assign(cooldown, value); },
+    now: () => 1_000,
+    ws2RatedLines: item => [item.symbol],
+    deliverEvents: async (_config, batch) => { events.push(...batch); return { sent: batch.length, errors: [], filtered: 0 }; },
+  };
+  const first = await delivery.sendWs2Analyses([reading()], "https://example.com", "scanner", deps);
+  const second = await delivery.sendWs2Analyses([reading({ at: 2 })], "https://example.com", "scanner", deps);
+  assert.equal(first.sent, 1);
+  assert.equal(second.sent, 0);
+  assert.equal(events.length, 1);
 });

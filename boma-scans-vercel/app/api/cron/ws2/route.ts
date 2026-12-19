@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cronAuthorized } from "@/app/server/cron-auth";
 import { logWs2, nextUniverseSlice, readWs2, saveBoardRows, scoreWs2Log, symbolFor, ws2Settings } from "@/app/server/ws2/store";
-import { sendWs2Analyses } from "@/app/server/ws2-telegram";
 import { drainScannerWhaleQueue } from "@/app/server/scanner-whale-handoff";
 import type { Ws2Rated as Ws2Result } from "@/app/lib/ws2/rating";
 export const dynamic = "force-dynamic";
@@ -10,7 +9,7 @@ export const maxDuration = 60;
 /**
  * Whale System 2 shadow scan, every 15 minutes. Each run reads the watchlist plus the next slice of the most-traded
  * Bybit pairs (the whole universe is covered about once an hour), updates the market board, logs changed signals,
- * scores old ones, and sends every completed analysis when Telegram alerts are enabled.
+ * scores old ones. Telegram reports are sent only for scanner signals, not for this universe scan.
  */
 export async function GET(request: NextRequest) {
   if (!(await cronAuthorized(request))) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
@@ -28,9 +27,7 @@ export async function GET(request: NextRequest) {
   }));
   await saveBoardRows(results).catch(() => undefined);
   await logWs2(results, settings).catch(() => undefined);
-  const telegram = settings.alerts
-    ? await sendWs2Analyses(results, request.nextUrl.origin, "automatic")
-    : { sent: 0, filtered: 0, errors: ["Automatic whale Telegram reports are disabled."] };
+  const telegram = { sent: 0, filtered: results.length, errors: [] as string[], skipped: results.length };
   const scored = await scoreWs2Log(4).catch(() => 0);
   return NextResponse.json({ ok: true, analysed: results.map(r => ({ coin: r.coin, status: r.status, side: r.side, opportunity: r.scores.opportunity, rating: r.calibration.lead?.rating ?? null })), errors, alerts: telegram.sent, telegram, scored, scannerQueue, ms: Date.now() - started }, { headers: { "Cache-Control": "no-store" } });
 }
