@@ -70,7 +70,7 @@ test("NEAR regression: bearish bias is recognised but the short is not approved"
   assert.notEqual(r.scores.bullishBias + r.scores.bearishBias, 100);
   assert.match(r.scoreNote, /UNCALIBRATED HEURISTIC/);
   assert.ok(ws2Lines(r).join("\n").includes("WHALE SYSTEM 2 · NEAR"));
-  for (const lv of [r.levels.pullback, r.levels.market]) { assert.ok(lv.targets.length <= 5, "do not invent targets to fill the ladder"); assert.ok(lv.targets.every(t => !t.source.includes("volatility multiple"))); assert.ok(lv.targets.every((t, i) => i === 0 || t.r > lv.targets[i - 1].r), "targets in order"); assert.ok(lv.stop > lv.entry, "a short's stop is above its entry"); }
+  for (const lv of [r.levels.pullback, r.levels.market]) { assert.equal(lv.targets.length, 2, "the strategy ladder has two targets, not invented fillers"); assert.equal(lv.targets[0].r, 1.5); assert.equal(lv.targets[1].r, 2); assert.ok(lv.targets.every((t, i) => i === 0 || t.r > lv.targets[i - 1].r), "targets in order"); assert.ok(lv.stop > lv.entry, "a short's stop is above its entry"); assert.ok(lv.size.riskUsd >= 30 && lv.size.riskUsd <= 50); }
 });
 
 test("Flat market with no evidence is NO TRADE or WATCHING, and both sides score low", () => {
@@ -114,7 +114,7 @@ test("A confirmed pullback in an uptrend can become ENTRY READY with risk-based 
     chart: { bias: "LONG", regime: "TRENDING", trendFrames: 3, planStatus: "READY", bos: "BULLISH", choch: "BULLISH", sweep: "NONE", btcCorrelation: null, btcBeta: null },
     oi: { series: Array.from({ length: 200 }, (_, i) => ({ t: NOW - (200 - i) * H, coins: 1e6 * (1 + i * 0.001) })) }, venues: { binanceTopPositions: 0.6, okxTopPositions: 0.6 }, liquidations: null, funding: { current: 0.0001, intervalHours: 8, history: Array.from({ length: 60 }, () => 0.0001), at: NOW } });
   assert.equal(r.side, "LONG"); assert.ok(r.scores.bullishBias >= 45, "bias " + r.scores.bullishBias);
-  if (r.status === "ENTRY READY") { assert.match(r.sizing, /^Risk 0.5% of equity/); const lv = r.levels.pullback; assert.ok(lv.targets.length >= 1 && lv.targets.length <= 5); assert.ok(lv.stop < lv.entry); assert.ok(Math.abs(lv.size.qty * (lv.entry - lv.stop + lv.entry * 0.0013) - 50) < 1, "size is the risk divided by loss per unit"); }
+  if (r.status === "ENTRY READY") { assert.match(r.sizing, /\$30 and \$50/); const lv = r.levels.pullback; assert.equal(lv.targets.length, 2); assert.ok(lv.stop < lv.entry); assert.ok(lv.size.riskUsd >= 30 && lv.size.riskUsd <= 50); assert.ok(Math.abs(lv.size.qty * (lv.entry - lv.stop + lv.entry * 0.0013) - lv.size.riskUsd) < 1, "size is the risk divided by loss per unit"); }
   else assert.ok(["AWAITING CONFIRMATION", "AWAITING PULLBACK", "CHASING RISK", "SETUP FORMING"].includes(r.status), r.status);
 });
 
@@ -180,7 +180,7 @@ test("Calibration data: built from every pair, honest about the result, ratings 
 
 test("Rating: every reading gets a 1–10 grade with its unseen-data record; grades 1–2 are flagged, never blocked", () => {
   const r = applyCalibration(runWs2(nearInput()), cal);
-  assert.equal(r.version, cal.version + "-structure-targets-v1"); assert.ok(r.calibration.flags.some(flag => flag.includes("Target ladder changed"))); assert.match(r.scoreNote, /^CALIBRATED on [\d,]+ replayed readings from \d+ Bybit crypto pairs/); assert.ok(!r.scoreNote.includes("UNCALIBRATED"));
+  assert.equal(r.version, cal.version + "-r-ladder-v1"); assert.ok(r.calibration.flags.some(flag => flag.includes("Target ladder changed"))); assert.match(r.scoreNote, /^CALIBRATED on [\d,]+ replayed readings from \d+ Bybit crypto pairs/); assert.ok(!r.scoreNote.includes("UNCALIBRATED"));
   assert.match(r.scoreNote, /has not shown a profit edge/);
   const lead = r.calibration.lead; assert.ok(lead && lead.rating >= 1 && lead.rating <= 10 && lead.p > 0 && lead.p < 1);
   assert.match(r.calibration.leadPlain, /finished in profit \d+% of the time and averaged [+−]\d\.\d\dR after fees/);
@@ -217,6 +217,33 @@ test("Weekday flag: a Melbourne Monday or Tuesday is flagged with the reason; th
   assert.equal(applyCalibration(ready(monday), good).calibration.weekday, null, "without weekday data nothing is assumed");
 });
 
+
+test("R-ladder moves the stop to entry after 1.5R and keeps pullback and market plans distinct", () => {
+  const { runWs2, strategyTargets, strategyRiskUsd } = mod.exports;
+  assert.equal(strategyRiskUsd({ equity: 10000, riskPct: 0.5 }), 50);
+  assert.equal(strategyRiskUsd({ equity: 1000, riskPct: 0.5 }), 30);
+  const long = strategyTargets("LONG", 100, 10);
+  const short = strategyTargets("SHORT", 100, 10);
+  assert.deepEqual(long.map(t => [t.r, t.exitPct]), [[1.5, 50], [2, 50]]);
+  assert.equal(long[0].price, 115); assert.equal(short[1].price, 80);
+  const r = runWs2(nearInput());
+  assert.ok(r.plans.SHORT.pullback && r.plans.SHORT.market);
+  assert.notEqual(r.plans.SHORT.pullback.entry, r.plans.SHORT.market.entry);
+  assert.notDeepEqual(r.plans.SHORT.pullback.targets.map(t => t.price), r.plans.SHORT.market.targets.map(t => t.price));
+  assert.equal(r.plans.SHORT.pullback.size.riskUsd, r.plans.SHORT.market.size.riskUsd);
+});
+
+test("after TP1 the R-ladder remainder is closed at entry if price returns", () => {
+  const entry = { at: NOW, side: "LONG", status: "ENTRY READY", price: 100, costPct: 0,
+    plan: { entryLow: 100, entryHigh: 100, entry: 100, stop: 90, targets: [115, 120], exitShares: [0.5, 0.5], stopToEntryAfterTp1: true } };
+  const path = [
+    { time: NOW + 1000, open: 100, high: 116, low: 99, close: 115 },
+    { time: NOW + 2000, open: 115, high: 115, low: 99.5, close: 100 },
+  ];
+  const outcome = scoreOutcome(entry, path, NOW + 2 * 86400000);
+  assert.equal(outcome.result, "TP1");
+  assert.ok(Math.abs(outcome.netR - 0.75) < 0.02, "half at 1.5R and half scratched at entry: " + outcome.netR);
+});
 
 test("shorter ladders close the full position using their saved allocations", () => {
   const entry = { at: NOW, side: "LONG", status: "ENTRY READY", price: 100, costPct: 0,

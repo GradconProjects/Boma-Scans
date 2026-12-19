@@ -43,6 +43,13 @@ export type Ws2Input = {
 };
 export type Component = { key: string; label: string; weight: number; available: boolean; bull: number; bear: number; note: string; raw: string[] };
 export type Levels = { kind: "PULLBACK" | "MARKET"; entryLow: number; entryHigh: number; entry: number; stop: number; stopAtr: number; targets: Array<{ price: number; r: number; source: string; exitPct?: number }>; weightedR: number; targetPolicy?: string; size: { riskUsd: number; qty: number; notional: number; margin: number; estLiquidation: number; liquidationSafe: boolean } };
+export const WS2_RISK_USD_MIN = 30;
+export const WS2_RISK_USD_MAX = 50;
+export const WS2_TARGET_POLICY = "R_LADDER_V1";
+export function strategyRiskUsd(settings: { equity: number; riskPct: number }) {
+  const raw = settings.equity * settings.riskPct / 100;
+  return Math.min(WS2_RISK_USD_MAX, Math.max(WS2_RISK_USD_MIN, Number.isFinite(raw) ? raw : WS2_RISK_USD_MAX));
+}
 export type Ws2Result = {
   version: string; coin: string; symbol: string; at: number; price: number | null;
   status: Ws2Status; side: Side | null; headline: string;
@@ -299,19 +306,20 @@ export function runWs2(input: Ws2Input, params: Ws2Params = { weights: WS2_WEIGH
   // ── Levels, built separately for a pullback entry and a market entry
   const buildLevels = (side: Side, kind: "PULLBACK" | "MARKET"): Levels | null => {
     if (price === null || !atr1h || e20 === null) return null;
-    const sign = side === "LONG" ? 1 : -1; const p1 = pivots(h1.slice(-120)), p4 = pivots(h4.slice(-90), 2), pd = pivots(d1.slice(-90), 2);
+    const p1 = pivots(h1.slice(-120));
     let entryLow: number, entryHigh: number, entry: number;
     if (kind === "MARKET") { entry = price; entryLow = price - 0.1 * atr1h; entryHigh = price + 0.1 * atr1h; }
     else { const mid = side === "SHORT" ? Math.max(e20, price) : Math.min(e20, price); entryLow = mid - (side === "SHORT" ? 0.2 : 0.3) * atr1h; entryHigh = mid + (side === "SHORT" ? 0.3 : 0.2) * atr1h; entry = mid; }
-    const recent = h1.slice(-20); const structural = side === "SHORT" ? Math.max(...recent.map(c => c.high), entryHigh) + 0.3 * atr1h : Math.min(...recent.map(c => c.low), entryLow) - 0.3 * atr1h;
-    const dist = clamp(Math.abs(structural - entry), 1.2 * atr1h, 3 * atr1h); const stop = entry - sign * dist; const risk = dist;
-    const cands = [...(side === "SHORT" ? p1.lows : p1.highs).map(p => ({ price: p.price, source: "1h swing" })), ...(side === "SHORT" ? p4.lows : p4.highs).map(p => ({ price: p.price, source: "4h swing" })), ...(side === "SHORT" ? pd.lows : pd.highs).map(p => ({ price: p.price, source: "daily swing" }))]
-;
-    const targets = structureTargets(cands, side, entry, risk, h1, input.settings.feePct, input.settings.slippagePct);
-    const weightedR = Number(targets.reduce((sum, target) => sum + target.r * target.exitPct / 100, 0).toFixed(2));
-    const s = input.settings; const riskUsd = s.equity * s.riskPct / 100; const perUnit = risk + entry * (2 * s.feePct + s.slippagePct) / 100; const qty = riskUsd / perUnit; const notional = qty * entry;
+    const swing = side === "SHORT"
+      ? (p1.highs.length ? last(p1.highs)!.price : Math.max(...h1.slice(-20).map(c => c.high)))
+      : (p1.lows.length ? last(p1.lows)!.price : Math.min(...h1.slice(-20).map(c => c.low)));
+    const stop = side === "SHORT" ? Math.max(swing, entryHigh) + atr1h : Math.min(swing, entryLow) - atr1h;
+    const risk = Math.abs(entry - stop); if (!(risk > 0)) return null;
+    const targets = strategyTargets(side, entry, risk);
+    const weightedR = Number(targets.reduce((sum, target) => sum + target.r * (target.exitPct ?? 0) / 100, 0).toFixed(2));
+    const s = input.settings; const riskUsd = strategyRiskUsd(s); const perUnit = risk + entry * (2 * s.feePct + s.slippagePct) / 100; const qty = riskUsd / perUnit; const notional = qty * entry;
     const estLiquidation = side === "LONG" ? entry * (1 - 1 / s.leverage + 0.005) : entry * (1 + 1 / s.leverage - 0.005);
-    return { kind, entryLow, entryHigh, entry, stop, stopAtr: Number((risk / atr1h).toFixed(2)), targets, weightedR, targetPolicy: "STRUCTURE_24H_V1", size: { riskUsd, qty, notional, margin: notional / s.leverage, estLiquidation, liquidationSafe: side === "LONG" ? estLiquidation < stop - 0.5 * atr1h : estLiquidation > stop + 0.5 * atr1h } };
+    return { kind, entryLow, entryHigh, entry, stop, stopAtr: Number((risk / atr1h).toFixed(2)), targets, weightedR, targetPolicy: WS2_TARGET_POLICY, size: { riskUsd, qty, notional, margin: notional / s.leverage, estLiquidation, liquidationSafe: side === "LONG" ? estLiquidation < stop - 0.5 * atr1h : estLiquidation > stop + 0.5 * atr1h } };
   };
 
   // ── Entry quality: location, lower-timeframe confirmation, structure, reward; minus exhaustion
@@ -363,7 +371,7 @@ export function runWs2(input: Ws2Input, params: Ws2Params = { weights: WS2_WEIGH
   const sq = { long: stage(true), short: stage(false) };
   const criticalMissing = feeds.filter(f => !f.available && f.weight >= 10).map(f => f.name);
   const headline = status === "DATA UNAVAILABLE" ? "Cannot judge " + input.coin + " right now: " + (h1.length < 55 ? "Bybit returned only " + h1.length + " closed 1h candles for " + input.symbol + " (55 are needed; a newly listed pair needs about 3 days of history)." : price === null ? "Bybit returned no live price for " + input.symbol + "." : "too many inputs are missing (" + (criticalMissing.join("; ") || "several feeds") + ").") + " Nothing is guessed. Try again in a few minutes." : status === "NO TRADE" ? "No trade on " + input.coin + ": neither direction has enough evidence. That is a valid result." : status === "WATCHING" ? "Mixed evidence on " + input.coin + " (bullish " + bullishBias + ", bearish " + bearishBias + "). Watch only." : status === "CHASING RISK" ? "Bias is " + dirWord + ", but the move has largely happened. Entering now is chasing. Wait." : status === "AWAITING PULLBACK" ? "Bias is " + dirWord + ". Price has run from a fair entry; wait for it to come back." : status === "AWAITING CONFIRMATION" ? "Bias is " + dirWord + " and price is in a fair area, but the 15-minute chart has not confirmed. Wait." : status === "SETUP FORMING" ? "A " + dirWord + " setup is forming on " + input.coin + ". Not ready." : "Entry ready: " + lead + " " + input.coin + ". Check the levels and the risk first.";
-  const sizing = status === "ENTRY READY" && (pullback ?? market) ? "Risk " + input.settings.riskPct + "% of equity (" + usd((pullback ?? market)!.size.riskUsd) + "). Size is computed from the stop distance, fees and slippage only; it does not depend on how strong the positioning looks." : "NOT AUTHORISED. No position size is approved until the status is ENTRY READY. The figures shown are what the size would be.";
+  const sizing = status === "ENTRY READY" && (pullback ?? market) ? "Risk " + usd((pullback ?? market)!.size.riskUsd) + " (kept between $30 and $50). Size is computed from the stop distance, fees and slippage only; it does not depend on how strong the positioning looks." : "NOT AUTHORISED. No position size is approved until the status is ENTRY READY. The figures shown are what the size would be.";
   const activate: string[] = [], invalidate: string[] = [];
   if (lead && pullback && atr1h && e20 !== null) {
     const s = lead === "SHORT";
@@ -417,7 +425,7 @@ export function ws2Lines(r: Ws2Result): string[] {
     "📈 Open interest: " + (r.oi?.read ?? "UNAVAILABLE"),
     "🔥 Long squeeze: " + r.squeeze.long.stage + " · Short squeeze: " + r.squeeze.short.stage,
     "₿ " + r.btc.verdict,
-    ...(lv && r.side ? ["", "📐 LEVELS IF IT ACTIVATES (" + r.side + ", pullback entry)", "👉 Entry " + fmt(lv.entryLow) + " – " + fmt(lv.entryHigh), "❌ Stop " + fmt(lv.stop) + " (" + lv.stopAtr + " ATR)", ...lv.targets.map((t, i) => "🎯 TP" + (i + 1) + " " + fmt(t.price) + " · " + t.r + "R · " + t.source), "⚖️ Weighted reward " + lv.weightedR + "R across the available targets"] : []),
+    ...(lv && r.side ? ["", "📐 LEVELS IF IT ACTIVATES (" + r.side + ", pullback entry)", "👉 Entry " + fmt(lv.entryLow) + " – " + fmt(lv.entryHigh), "❌ Stop " + fmt(lv.stop) + " (" + lv.stopAtr + " ATR past the swing)", ...lv.targets.map((t, i) => "🎯 TP" + (i + 1) + " " + fmt(t.price) + " · " + t.r + "R · " + t.source), "⚖️ Half at 1.5R, then stop to entry; rest at 2R. Weighted reward " + lv.weightedR + "R"] : []),
     "", "💰 Size: " + r.sizing,
     "", "⏳ WAIT FOR", ...r.activate.map(a => "• " + a),
     "⛔ INVALID IF", ...r.invalidate.slice(0, 3).map(a => "• " + a),
@@ -432,7 +440,17 @@ export function targetAllocations(count: number): number[] {
   return weights.map(weight => weight / sum);
 }
 
-/** Nearby observed objectives only. The recent range is a distance cap, not a forecast. */
+/** Strategy ladder: half at 1.5R, remainder at 2R. No extra slots are invented. */
+export function strategyTargets(side: Side, entry: number, risk: number) {
+  if (!(entry > 0) || !(risk > 0)) return [];
+  const sign = side === "LONG" ? 1 : -1;
+  return [
+    { price: entry + sign * 1.5 * risk, r: 1.5, source: "1.5R · close half, then stop to entry", exitPct: 50 },
+    { price: entry + sign * 2 * risk, r: 2, source: "2R · close remainder", exitPct: 50 },
+  ];
+}
+
+/** Kept for saved tests of the previous nearby-structure ladder. Live plans use strategyTargets. */
 export function structureTargets(
   candidates: Array<{ price: number; source: string }>,
   side: Side,

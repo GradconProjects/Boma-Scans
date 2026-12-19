@@ -75,7 +75,7 @@ export async function logWs2(results: Ws2Result[], settings: Ws2Settings, now = 
     {
     const lv = result.status === "ENTRY READY" ? result.levels.market ?? result.levels.pullback : result.levels.pullback;
     log.push({ id: symbol + ":" + now, at: now, version: result.version, coin: result.coin, symbol, status: result.status, side: result.side, price: result.price, scores: { ...result.scores, rating: result.calibration.lead?.rating ?? 0 },
-      plan: lv && result.side ? { entryLow: lv.entryLow, entryHigh: lv.entryHigh, entry: lv.entry, stop: lv.stop, targets: lv.targets.map(t => t.price), ...(lv.targetPolicy ? { exitShares: lv.targets.map(t => (t.exitPct ?? 0) / 100) } : {}) } : null,
+      plan: lv && result.side ? { entryLow: lv.entryLow, entryHigh: lv.entryHigh, entry: lv.entry, stop: lv.stop, targets: lv.targets.map(t => t.price), ...(lv.targetPolicy ? { exitShares: lv.targets.map(t => (t.exitPct ?? 0) / 100) } : {}), ...(lv.targetPolicy === "R_LADDER_V1" ? { stopToEntryAfterTp1: true } : {}) } : null,
       inputs: result.components.map(c => c.key + ": " + (c.available ? "bull " + c.bull.toFixed(2) + " bear " + c.bear.toFixed(2) : "UNAVAILABLE")), costPct: 2 * settings.feePct + settings.slippagePct });
     }
   }

@@ -14,21 +14,10 @@ import {
   type TradingStyle,
 } from "@/app/lib/chatgpt-scanner/market";
 import type { FlexibilityMode } from "@/app/lib/chatgpt-scanner/entry-policy";
-import { getMediumRiskShortlist, isMediumRiskTake } from "@/app/lib/chatgpt-scanner/recommendations";
-import { snapshotSignal, type SignalSnapshot } from "@/app/lib/chatgpt-scanner/signal-alerts";
-import {
-  WS2_SCANNER_COOLDOWN_MS,
-  assessWs2ForSignal,
-  buildWs2ScannerEvent,
-  filterCooldownSignals,
-  recordCooldowns,
-  type Ws2Assessment,
-} from "@/app/lib/ws2-scanner-bridge";
-import type { TelegramEvent } from "@/app/lib/telegram-events";
 import type { Ws2Rated } from "@/app/lib/ws2/rating";
+import { ws2RatedLines } from "@/app/lib/ws2/calibrated";
 import { bars, marketRead } from "@/app/server/market-analysis";
 import {
-  deliverEvents,
   readOwnerRecord,
   telegramConfig,
   writeOwnerRecord,
@@ -36,17 +25,13 @@ import {
 } from "@/app/server/telegram-delivery";
 import { logWs2, readWs2, saveBoardRows, ws2Settings } from "@/app/server/ws2/store";
 import type { Ws2Settings } from "@/app/server/ws2/gather";
+import { sendWs2Analyses } from "@/app/server/ws2-telegram";
+import { enqueueScannerPairs, processScannerWhaleQueue, scannerPairsFromRows, type ScannerWhaleCandidate } from "@/app/server/scanner-whale-handoff";
 
 export type PipelineSignalReport = {
   symbol: string;
-  side: "LONG" | "SHORT";
-  entry: number;
-  stop: number;
-  targets: number[];
-  ws2Verdict: Ws2Assessment["verdict"];
-  ws2Label: string;
-  ws2Status: string;
-  ws2Rating: number | null;
+  side: "LONG" | "SHORT" | null;
+  status: string;
   eventKey: string;
   lines: string[];
 };
@@ -60,6 +45,7 @@ export type PipelineResult = {
   scanned: number;
   skippedForTime: number;
   qualified: number;
+  pending: number;
   skippedCooldown: Array<{ symbol: string; side: "LONG" | "SHORT"; until: number }>;
   analysed: PipelineSignalReport[];
   sent: number;
@@ -81,23 +67,22 @@ export type PipelineDeps = {
     universe: number;
     scanned: number;
     skippedForTime: number;
-    signals: SignalSnapshot[];
+    signals: Array<{ symbol: string; side?: "LONG" | "SHORT"; bias?: "LONG" | "SHORT"; demo?: boolean }>;
     errors: string[];
   }>;
   analyseWithWs2: (symbol: string, settings: Ws2Settings, now: number) => Promise<Ws2Rated>;
   saveWs2Readings: (readings: Ws2Rated[], settings: Ws2Settings, now: number) => Promise<void>;
   loadWs2Settings: () => Promise<Ws2Settings>;
   loadTelegramConfig: () => Promise<TelegramConfig | null>;
-  deliver: (
+  sendAnalyses: typeof sendWs2Analyses;
+  deliver?: (
     config: TelegramConfig,
-    events: TelegramEvent[],
+    events: Array<{ key: string; symbol: string; lines: string[] }>,
     origin: string,
   ) => Promise<{ sent: number; errors: string[]; filtered: number }>;
   readRecord: (key: string) => Promise<string | null>;
   writeRecord: (key: string, payload: string) => Promise<void>;
 };
-
-const COOLDOWN_RECORD_KEY = "ws2-scanner-cooldown";
 
 async function scanPairWithChatGptScanner(
   symbol: string,
@@ -191,23 +176,21 @@ async function defaultScanSignals(opts: {
     }),
   );
 
-  // ChatGPT v1.5 shortlist treats LONG and SHORT equally.
-  const picks = getMediumRiskShortlist(rows, opts.equity, true, opts.maxSignals, opts.now).filter(
-    (pick) =>
-      isMediumRiskTake(pick.row, true, opts.now) &&
-      pick.quantity > 0 &&
-      pick.leverage > 0 &&
-      pick.row.takeProfits.length === 5 &&
-      pick.row.takeProfits.every((tp) => tp.available),
-  );
-
   return {
     universe: tickers.length,
     scanned,
     skippedForTime,
-    signals: picks.map(snapshotSignal),
+    signals: rows,
     errors,
   };
+}
+
+function reportLines(reading: Ws2Rated): string[] {
+  try {
+    return [`Whale analysis report (scanner) — ${reading.symbol}: ${reading.status}`, ...ws2RatedLines(reading)];
+  } catch {
+    return [`Whale analysis report (scanner) — ${reading.symbol}: ${reading.status}`, reading.headline ?? reading.status];
+  }
 }
 
 const DEFAULT_DEPS: PipelineDeps = {
@@ -220,19 +203,17 @@ const DEFAULT_DEPS: PipelineDeps = {
   },
   loadWs2Settings: () => ws2Settings(),
   loadTelegramConfig: () => telegramConfig(),
-  deliver: (config, events, origin) => deliverEvents(config, events, origin),
+  sendAnalyses: sendWs2Analyses,
   readRecord: (key) => readOwnerRecord(key),
   writeRecord: (key, payload) => writeOwnerRecord(key, payload),
 };
 
 /**
- * Unified server-side pipeline:
- * 1. ChatGPT v1.5 scanner scans Bybit USDT perpetuals for qualified LONG and SHORT setups.
- * 2. Deduplicates against a 12-hour per-(symbol, side) cooldown.
- * 3. Runs Whale System 2 analysis FIRST on each qualified trade (without modifying Whale System 2).
- * 4. Builds a Telegram signal containing both Whale System 2's analysis and the scanner's setup,
- *    and sends it via existing Telegram delivery (unless dryRun is true).
- * Signals only: never places, amends, or cancels exchange orders.
+ * Server-side pipeline with no browser required:
+ * 1. Scan every liquid pair the scanner would display.
+ * 2. Queue every successfully scanned pair for Whale System 2.
+ * 3. Analyse as many as the time budget allows and send every completed report to Telegram.
+ * Remaining pairs stay queued for later cron runs. Signals only: never places orders.
  */
 export async function runWs2ScannerPipeline(
   options: {
@@ -253,9 +234,8 @@ export async function runWs2ScannerPipeline(
   const now = options.now ?? started;
   const style: TradingStyle = options.style ?? "DAY";
   const flexibility: FlexibilityMode = options.flexibility ?? "STRICT";
-  const maxPairs = Math.max(1, Math.min(200, options.maxPairs ?? 200));
-  const maxSignals = Math.max(1, options.maxSignals ?? 100);
-  const cooldownMs = options.cooldownMs ?? WS2_SCANNER_COOLDOWN_MS;
+  const maxPairs = Math.max(1, Math.min(400, options.maxPairs ?? 200));
+  const maxSignals = Math.max(1, options.maxSignals ?? 400);
   const dryRun = Boolean(options.dryRun);
   const budgetMs = options.budgetMs ?? 42_000;
 
@@ -267,97 +247,86 @@ export async function runWs2ScannerPipeline(
     maxPairs,
     maxSignals,
     now,
-    deadlineMs: started + Math.round(budgetMs * 0.65),
+    deadlineMs: started + Math.round(budgetMs * 0.55),
   });
 
-  let cooldowns: Record<string, number> = {};
-  try {
-    const raw = await d.readRecord(COOLDOWN_RECORD_KEY);
-    if (raw) cooldowns = JSON.parse(raw) as Record<string, number>;
-  } catch {
-    cooldowns = {};
-  }
-
-  const { due, skipped } = filterCooldownSignals(scan.signals, cooldowns, now, cooldownMs);
+  const candidates: ScannerWhaleCandidate[] = scannerPairsFromRows(scan.signals);
   const errors = [...scan.errors];
-  const ws2Readings: Ws2Rated[] = [];
-  const events: TelegramEvent[] = [];
   const analysed: PipelineSignalReport[] = [];
+  let sent = 0;
+  let pending = candidates.length;
 
-  for (const signal of due) {
-    let ws2: Ws2Rated | null = null;
-    let ws2Error: string | undefined;
-    try {
-      ws2 = await d.analyseWithWs2(signal.symbol, settings, now);
-      ws2Readings.push(ws2);
-    } catch (error) {
-      ws2Error = error instanceof Error ? error.message.slice(0, 120) : "WS2 analysis failed";
-      errors.push(signal.symbol + " WS2: " + ws2Error);
-    }
+  const handoffDeps = {
+    readWs2: (symbol: string, wsSettings: Ws2Settings, at?: number) => d.analyseWithWs2(symbol, wsSettings, at ?? now),
+    saveBoardRows: async (readings: Ws2Rated[]) => { if (!dryRun) await d.saveWs2Readings(readings, settings, now); },
+    logWs2: async () => ({ added: 0, previous: {} }),
+    ws2Settings: async () => settings,
+    sendWs2Analyses: async (results: Ws2Rated[], origin: string, source: "manual" | "automatic" | "scanner") => {
+      if (dryRun) return { sent: 0, filtered: 0, errors: [], skipped: 0 };
+      const config = await d.loadTelegramConfig().catch(() => null);
+      if (!config?.enabled) return { sent: 0, filtered: 0, errors: ["Telegram not connected or disabled"], skipped: 0 };
+      if (d.deliver) {
+        const events = results.map(result => ({
+          key: `ws2:analysis:${source}:${result.symbol}:${result.at}`,
+          symbol: result.symbol,
+          lines: reportLines(result),
+        }));
+        return d.deliver(config, events, origin);
+      }
+      return d.sendAnalyses(results, origin, source);
+    },
+    writeOwnerRecord: d.writeRecord,
+    readOwnerRecord: d.readRecord,
+  };
 
-    const assessment = assessWs2ForSignal(signal, ws2, ws2Error);
-    const event = buildWs2ScannerEvent(signal, ws2, options.origin, now, ws2Error, cooldownMs);
-    if (ws2) events.push(event);
+  const queued = candidates.length
+    ? await enqueueScannerPairs(candidates, options.origin, { source: "server", persist: !dryRun }, handoffDeps)
+    : { at: now, source: "server" as const, origin: options.origin, requested: [], pending: [], analysed: [], sent: 0, errors: [] };
+
+  const remaining = Math.max(8_000, budgetMs - (Date.now() - started));
+  const processed = candidates.length
+    ? await processScannerWhaleQueue(options.origin, { persist: !dryRun, send: !dryRun, budgetMs: remaining, queue: queued }, handoffDeps)
+    : { analysed: [], sent: 0, pending: 0, errors: [], readings: [] as Ws2Rated[] };
+
+  pending = processed.pending;
+  sent = processed.sent;
+  errors.push(...processed.errors);
+  const readings = "readings" in processed ? processed.readings ?? [] : [];
+  for (const reading of readings) {
     analysed.push({
-      symbol: signal.symbol,
-      side: signal.side,
-      entry: signal.entry,
-      stop: signal.stop,
-      targets: signal.targets.map((tp) => tp.price),
-      ws2Verdict: assessment.verdict,
-      ws2Label: assessment.label,
-      ws2Status: assessment.status,
-      ws2Rating: assessment.rating,
-      eventKey: event.key,
-      lines: event.lines,
+      symbol: reading.symbol,
+      side: reading.side,
+      status: reading.status,
+      eventKey: `ws2:analysis:scanner:${reading.symbol}:${reading.at}`,
+        lines: reportLines(reading),
     });
   }
-
-  if (!dryRun && ws2Readings.length) {
-    await d.saveWs2Readings(ws2Readings, settings, now).catch(() => undefined);
-  }
-
-  let sent = 0;
-  let filtered = 0;
-  if (!dryRun && events.length) {
-    const config = await d.loadTelegramConfig().catch(() => null);
-    if (config && config.enabled) {
-      const delivery = await d.deliver(config, events, options.origin);
-      sent = delivery.sent;
-      filtered = delivery.filtered;
-      errors.push(...delivery.errors);
-      if (sent > 0) {
-        const nextCooldowns = recordCooldowns(
-          cooldowns,
-          due.filter((s) => events.some((event) => event.symbol === s.symbol)).map((s) => ({ symbol: s.symbol, side: s.side })),
-          now,
-          cooldownMs,
-        );
-        await d.writeRecord(COOLDOWN_RECORD_KEY, JSON.stringify(nextCooldowns)).catch(() => undefined);
+  if (dryRun) {
+    for (const candidate of candidates) {
+      if (analysed.some(item => item.symbol === candidate.symbol)) continue;
+      try {
+        const reading = await d.analyseWithWs2(candidate.symbol, settings, now);
+        analysed.push({
+          symbol: reading.symbol,
+          side: reading.side,
+          status: reading.status,
+          eventKey: `ws2:analysis:scanner:${reading.symbol}:${reading.at}`,
+          lines: reportLines(reading),
+        });
+      } catch (error) {
+        errors.push(candidate.symbol + " WS2: " + (error instanceof Error ? error.message.slice(0, 120) : "WS2 analysis failed"));
+        analysed.push({ symbol: candidate.symbol, side: candidate.side, status: "FAILED", eventKey: "", lines: [] });
       }
-    } else {
-      errors.push("Telegram not connected or disabled");
     }
+    pending = 0;
   }
 
   const ms = Date.now() - started;
   if (!dryRun) {
-    await d
-      .writeRecord(
-        "scan-last-run",
-        JSON.stringify({
-          at: now,
-          ms,
-          scanned: scan.scanned,
-          universe: scan.universe,
-          skipped: scan.skippedForTime,
-          qualified: scan.signals.map((s) => s.symbol),
-          held: [],
-          sent,
-          problems: errors.length,
-        }),
-      )
-      .catch(() => undefined);
+    await d.writeRecord("scan-last-run", JSON.stringify({
+      at: now, ms, scanned: scan.scanned, universe: scan.universe, skipped: scan.skippedForTime,
+      qualified: candidates.map(candidate => candidate.symbol), held: [], sent, pending, problems: errors.length,
+    })).catch(() => undefined);
   }
 
   return {
@@ -368,11 +337,12 @@ export async function runWs2ScannerPipeline(
     universe: scan.universe,
     scanned: scan.scanned,
     skippedForTime: scan.skippedForTime,
-    qualified: scan.signals.length,
-    skippedCooldown: skipped,
+    qualified: candidates.length,
+    pending,
+    skippedCooldown: [],
     analysed,
     sent,
-    filtered,
+    filtered: 0,
     errors: errors.slice(0, 15),
     ms,
   };

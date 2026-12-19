@@ -450,14 +450,13 @@ export default function Home() {
     setWhaleHandoffBusy(true);
     setWhaleHandoffStatus("Handing " + candidates.length + " scanned pairs to Whale System 2...");
     const show = (result: WhaleHandoffResult, complete = false) => {
-      if (scanRunId.current !== runId) return;
-      setWhaleHandoffStatus("Whale analysed " + result.analysed + "/" + candidates.length + " | Telegram sent " + result.sent + " | Reports not sent " + result.excluded +
+      setWhaleHandoffStatus("Whale analysed " + result.analysed + "/" + candidates.length + " | Telegram sent " + result.sent + " | Still queued " + result.pending +
         (complete ? " | Complete" : " | In progress") + (result.errors.length ? " | " + [...new Set(result.errors)].slice(0, 6).join(" ") : ""));
     };
     try {
-      const result = await submitScannerPairs(candidates, fetch, { onProgress: show, isCurrent: () => scanRunId.current === runId });
-      show(result, true);
-    } catch { if (scanRunId.current === runId) setWhaleHandoffStatus("Whale hand-off failed. Use Analyse scanned pairs to retry."); }
+      const result = await submitScannerPairs(candidates, fetch, { onProgress: show, isCurrent: () => whaleRunRef.current === runId });
+      show(result, result.pending === 0);
+    } catch { setWhaleHandoffStatus("Whale hand-off was queued on the server. Refresh the whale board; remaining pairs continue without this page."); }
     finally {
       if (whaleRunRef.current === runId) { whaleRunRef.current = null; setWhaleHandoffBusy(false); }
     }
@@ -1647,9 +1646,9 @@ export default function Home() {
           now={scannerNow} scanning={scannerRunning} live={scannerLive}
           onReview={reviewSignal} onPaper={row => requestTrade(row, "PAPER")}/>
         <section className="mb-4 rounded-xl border border-cyan-300/20 bg-cyan-300/[0.05] p-3">
-          <p role="status" className="text-sm text-cyan-100">{whaleHandoffStatus || "Whale hand-off starts automatically when a live scan completes."}</p>
+          <p role="status" className="text-sm text-cyan-100">{whaleHandoffStatus || "When a live scan completes, every scanned pair is queued for Whale System 2 and Telegram automatically."}</p>
           <Button type="button" size="sm" className="mt-2" disabled={scannerRunning || whaleHandoffBusy || scannerMode !== "LIVE" || !scannerRows.length}
-            onClick={() => void startWhaleHandoff(scannerRows, scanRunId.current)}>{whaleHandoffBusy ? "Whale analysis in progress..." : "Analyse scanned pairs with whales"}</Button>
+            onClick={() => void startWhaleHandoff(scannerRows, scanRunId.current)}>{whaleHandoffBusy ? "Whale analysis in progress..." : "Retry whale analysis for scanned pairs"}</Button>
         </section>
         <Collapsible
           id="opportunities"
