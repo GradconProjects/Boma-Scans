@@ -14,11 +14,12 @@ export function ws2EntryPlanLines(reading: Ws2Rated, side: Side | null = reading
     if (!plan) { lines.push("No supported plan available. Do not substitute the other entry's levels."); return; }
     lines.push("Entry: " + fmt(plan.entryLow) + " - " + fmt(plan.entryHigh));
     lines.push("Stop: " + fmt(plan.stop) + " (" + (Math.abs(plan.entry - plan.stop) / plan.entry * 100).toFixed(2) + "%)");
-    if (!plan.targets.length) lines.push("No nearby chart targets support an entry. Wait; no profit ladder is invented.");
+    if (!plan.targets.length) lines.push("No supported profit ladder for this plan. Wait; no profit targets are invented.");
     for (const [i, target] of plan.targets.entries()) {
       lines.push("TP" + (i + 1) + ": " + fmt(target.price) + " | " + target.r.toFixed(2) + "R | " + target.source +
         (target.exitPct === undefined ? "" : " | close " + target.exitPct.toFixed(1) + "%"));
     }
+    if (plan.targets.length) lines.push("Management: take half at 1.5R and move the stop to entry; close the rest at 2R.");
     lines.push("Planned weighted reward: " + plan.weightedR.toFixed(2) + "R. A scenario, not an expected return or guarantee.");
     const rating = reading.calibration?.ratings?.[side!]?.[kind];
     if (rating) lines.push("Model rating: " + rating.rating + "/10");

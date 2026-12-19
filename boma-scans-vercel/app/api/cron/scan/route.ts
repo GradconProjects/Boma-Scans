@@ -9,8 +9,8 @@ export const maxDuration = 60;
 
 /**
  * Scheduled pipeline (server-side, no browser needed):
- * ChatGPT v1.5 scanner finds qualified LONG/SHORT trades -> Whale System 2 analyses
- * each trade first -> sends Telegram signal reflecting WS2's analysis and scanner levels.
+ * ChatGPT v1.5 scanner grades every liquid pair -> every successfully scanned pair is
+ * queued for Whale System 2 -> every completed whale analysis is sent to Telegram.
  */
 export async function GET(request: NextRequest) {
   if (!(await cronAuthorized(request))) {

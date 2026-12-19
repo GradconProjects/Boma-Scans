@@ -1,32 +1,60 @@
 import type { ScannerRow } from "@/app/lib/chatgpt-scanner/market";
 export type WhaleCandidate = { symbol: string; side: "LONG" | "SHORT" };
-export type WhaleHandoffResult = { analysed: number; approved: number; excluded: number; sent: number; errors: string[] };
+export type WhaleHandoffResult = { analysed: number; approved: number; excluded: number; sent: number; pending: number; errors: string[] };
 
 /** All successfully scanned live rows reach the whale board; shortlist and entry-ready filters do not control the hand-off. */
 export function scannerPairsForWhales(rows: Array<Pick<ScannerRow, "symbol" | "bias" | "demo">>): WhaleCandidate[] {
   return rows.filter(row => !row.demo && /^[A-Z0-9]{2,24}USDT$/.test(row.symbol)).map(row => ({ symbol: row.symbol, side: row.bias }));
 }
 
+async function readResult(response: Response): Promise<WhaleHandoffResult & { error?: string }> {
+  const result = await response.json() as { analysed?: unknown[]; approved?: number; excluded?: number; sent?: number; pending?: number; errors?: string[]; error?: string };
+  return {
+    analysed: Array.isArray(result.analysed) ? result.analysed.length : 0,
+    approved: result.approved ?? 0,
+    excluded: result.excluded ?? 0,
+    sent: result.sent ?? 0,
+    pending: result.pending ?? 0,
+    errors: result.errors ?? (result.error ? [result.error] : []),
+    error: result.error,
+  };
+}
+
+/** Queue every scanned pair on the server, then keep asking the server to finish. Closing the page does not drop the queue. */
 export async function submitScannerPairs(candidates: WhaleCandidate[], post: typeof fetch = fetch,
   options: { onProgress?: (result: WhaleHandoffResult) => void; isCurrent?: () => boolean } = {}): Promise<WhaleHandoffResult> {
-  const total: WhaleHandoffResult = { analysed: 0, approved: 0, excluded: 0, sent: 0, errors: [] };
-  const unique = [...new Map(candidates.map(candidate => [candidate.symbol + ":" + candidate.side, candidate])).values()];
-  for (let i = 0; i < unique.length; i += 6) {
-    if (options.isCurrent && !options.isCurrent()) break;
-    try {
+  const total: WhaleHandoffResult = { analysed: 0, approved: 0, excluded: 0, sent: 0, pending: candidates.length, errors: [] };
+  const unique = [...new Map(candidates.map(candidate => [candidate.symbol, candidate])).values()];
+  if (!unique.length) return total;
+  try {
+    const enqueue = await post("/api/ws2/scanner", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "enqueue", candidates: unique }),
+    });
+    const queued = await readResult(enqueue);
+    if (!enqueue.ok) {
+      total.errors.push(queued.error || "Whale hand-off failed (" + enqueue.status + ").");
+      options.onProgress?.({ ...total, errors: [...total.errors] });
+      return total;
+    }
+    Object.assign(total, queued, { errors: [...queued.errors] });
+    options.onProgress?.({ ...total, errors: [...total.errors] });
+    while (total.pending > 0) {
+      if (options.isCurrent && !options.isCurrent()) break;
       const response = await post("/api/ws2/scanner", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ candidates: unique.slice(i, i + 6) }),
+        body: JSON.stringify({ action: "process" }),
       });
-      const result = await response.json();
-      if (!response.ok) { total.errors.push(result.error || "Whale hand-off failed (" + response.status + ")."); if (response.status === 401 || response.status === 403) break; continue; }
-      total.analysed += result.analysed.length;
-      total.approved += result.approved;
-      total.excluded += result.excluded;
-      total.sent += result.sent;
-      total.errors.push(...result.errors);
-    } catch { total.errors.push("Could not confirm whale analysis or Telegram delivery. Check the whale board before retrying."); }
-    finally { options.onProgress?.({ ...total, errors: [...total.errors] }); }
-  }
+      const result = await readResult(response);
+      if (!response.ok) {
+        total.errors.push(result.error || "Whale hand-off failed (" + response.status + ").");
+        if (response.status === 401 || response.status === 403) break;
+        break;
+      }
+      Object.assign(total, result, { errors: [...new Set([...total.errors, ...result.errors])] });
+      options.onProgress?.({ ...total, errors: [...total.errors] });
+    }
+  } catch { total.errors.push("Could not confirm whale analysis or Telegram delivery. The server queue continues if the pairs were accepted."); }
+  finally { options.onProgress?.({ ...total, errors: [...total.errors] }); }
   return total;
 }

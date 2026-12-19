@@ -81,11 +81,11 @@ Thresholds live in `WS2_THRESHOLDS` and weights in `WS2_WEIGHTS` in `app/lib/ws2
 
 ### Levels and size
 
-- Pullback entry around the 1h EMA20; market entry recalculated from the current price with its own stop and targets.
-- Stop: beyond the 20-candle structure plus 0.3 ATR, kept between 1.2 and 3 ATR.
-- Five targets from confirmed 1h, 4h and daily swings, at least 0.5R apart; a volatility multiple is used, and labelled, only where no structure exists.
-- Weighted reward uses 30/25/20/15/10% exits, not the distance to TP5.
-- Size = equity × risk % ÷ (stop distance + round-trip fees + slippage). Leverage sets margin only. The estimated liquidation price must sit beyond the stop.
+- Pullback entry around the 1h EMA20; market entry recalculated from the current price with its own stop, targets and size. The two plans stay separate.
+- Stop: past the latest confirmed 1h swing plus 1.0× the 1-hour ATR.
+- Profit ladder: take half at 1.5R and move the stop to entry; close the rest at 2R. No extra targets are invented to fill slots.
+- Size keeps cash risk between 30 and 50 USDT, from the stop distance, fees and slippage. Leverage sets margin only. The estimated liquidation price must sit beyond the stop.
+- Historical ratings were calibrated on the previous target policy and do not validate this ladder.
 
 ## Data sources
 

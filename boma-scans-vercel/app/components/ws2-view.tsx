@@ -186,7 +186,7 @@ export function Ws2View() {
   const analyse = useCallback(async (c: string) => {
     const clean = c.trim(); if (!clean) return;
     setBusy(clean); setError(""); setTelegramStatus("");
-    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.skipped ? "No Telegram signal: this analysis is not entry ready." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); void load(); } else setError(d.error ?? "Analysis failed."); }
+    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); void load(); } else setError(d.error ?? "Analysis failed."); }
     catch { setError("Analysis failed."); } finally { setBusy(""); }
   }, [load]);
   useEffect(() => { void load(); const c = new URLSearchParams(window.location.search).get("coin"); if (c) { setCoin(c); void analyse(c); } }, [load, analyse]);
@@ -205,7 +205,7 @@ export function Ws2View() {
     <div className="mt-4 flex flex-wrap gap-2">{(["board", "analyse", "log", "method"] as const).map(t => <Button key={t} type="button" size="sm" variant={tab === t ? "default" : "outline"} onClick={() => setTab(t)} className="rounded-xl">{t === "board" ? "Market board" + (overview ? " · " + overview.board.length : "") : t === "analyse" ? "Analyse one coin" : t === "log" ? "Signal log & performance" + (overview ? " · " + overview.log.length : "") : "Data sources & method"}</Button>)}</div>
     <p className="mt-3 text-xs text-cyan-200">{overview?.scannerHandoff
       ? "Latest scanner batch: " + overview.scannerHandoff.analysed.length + "/" + overview.scannerHandoff.requested.length + " whale analyses | Telegram sent " + overview.scannerHandoff.sent + (overview.scannerHandoff.errors.length ? " | " + overview.scannerHandoff.errors.join(" ") : "")
-      : "No scanner hand-off recorded yet. Complete a scanner run or use Analyse scanned pairs with whales."}</p>
+      : "No scanner hand-off recorded yet. A completed scan queues every scanned pair for whale analysis automatically."}</p>
     {telegramStatus && <p role="status" className="mt-3 text-sm text-cyan-200">{telegramStatus}</p>}
     {error && <p className="mt-3 text-sm text-amber-200">{error}</p>}
 
