@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import ts from "typescript";
 import Module, { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const require = createRequire(import.meta.url);
-const file = new URL("../app/lib/whale-logic.ts", import.meta.url).pathname;
+const file = fileURLToPath(new URL("../app/lib/whale-logic.ts", import.meta.url));
 const mod = new Module(file); mod.require = require;
 mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { diffPositions, rankWhales, confirmWhaleSignals, confirmWhaleExits, bybitSymbolFor } = mod.exports;
@@ -90,7 +91,7 @@ test("Whale entries: price against the whales is UNDERWATER, and whales who alre
 });
 
 test("Plain words: every whale card says what to do first, in everyday language", () => {
-  const pw = new URL("../app/lib/plain-words.ts", import.meta.url).pathname;
+  const pw = fileURLToPath(new URL("../app/lib/plain-words.ts", import.meta.url));
   const m = new Module(pw); m.require = (id) => id === "@/app/lib/market" ? { formatPrice: (v) => String(Math.round(v * 100) / 100) } : require(id);
   m._compile(ts.transpileModule(readFileSync(pw, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, pw);
   const { whaleSignalPlain, whaleExitPlain, managementPlain, planPlain } = m.exports;

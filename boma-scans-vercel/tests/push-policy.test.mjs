@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import ts from "typescript";
 import Module, { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const require = createRequire(import.meta.url);
-const file = new URL("../app/lib/push-policy.ts", import.meta.url).pathname;
+const file = fileURLToPath(new URL("../app/lib/push-policy.ts", import.meta.url));
 const mod = new Module(file); mod.require = require;
 mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { majorEventGate, whaleStance } = mod.exports;

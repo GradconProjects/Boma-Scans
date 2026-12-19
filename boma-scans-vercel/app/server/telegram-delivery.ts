@@ -62,7 +62,7 @@ export async function deliverEvents(config: TelegramConfig, events: TelegramEven
   if (!token || !config.enabled) return { sent, errors: ["Telegram not configured"], filtered: 0 };
   const context = await telegramPolicyContext().catch(() => ({ mode: "ENTRIES_ONLY" as TelegramMode, enteredCoins: [] as string[] }));
   const allowed = events.filter(event => telegramDecision(event.key, context).send); const filtered = events.length - allowed.length;
-  for (const event of allowed.slice(0, 20)) {
+  for (const event of allowed.slice(0, 100)) {
     const lines = event.symbol && !event.lines.some(line => line.startsWith("🔗 ")) ? [...event.lines, "🔗 Open in app: " + origin.replace(/\/$/, "") + "/?pair=" + event.symbol] : event.lines;
     if (!(await claim(event.key))) continue;
     try {

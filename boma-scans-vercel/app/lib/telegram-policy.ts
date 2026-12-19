@@ -25,6 +25,7 @@ const OWN_TRADE_KINDS: Array<[RegExp, string]> = [
 ];
 
 export function telegramDecision(key: string, context: PolicyContext): PolicyDecision {
+  if (/^ws2:analysis:/.test(key)) return { send: true, kind: "Whale System 2 analysis report", reason: "entry-ready analysis" };
   const entry = ENTRY_KINDS.find(([re]) => re.test(key)); if (entry) return { send: true, kind: entry[1], reason: "confirmed entry" };
   const own = OWN_TRADE_KINDS.find(([re]) => re.test(key)); if (own) return { send: true, kind: own[1], reason: "about your own trade or action" };
   if (context.mode === "EVERYTHING") return { send: true, kind: "other", reason: "all messages are switched on" };

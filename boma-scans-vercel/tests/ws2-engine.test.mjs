@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import ts from "typescript";
 const require = createRequire(import.meta.url);
-const file = new URL("../app/lib/ws2/engine.ts", import.meta.url).pathname;
+const file = fileURLToPath(new URL("../app/lib/ws2/engine.ts", import.meta.url));
 const mod = new Module(file); mod.require = require;
 mod._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { runWs2, ws2Lines, percentile } = mod.exports;
@@ -69,7 +70,7 @@ test("NEAR regression: bearish bias is recognised but the short is not approved"
   assert.notEqual(r.scores.bullishBias + r.scores.bearishBias, 100);
   assert.match(r.scoreNote, /UNCALIBRATED HEURISTIC/);
   assert.ok(ws2Lines(r).join("\n").includes("WHALE SYSTEM 2 · NEAR"));
-  for (const lv of [r.levels.pullback, r.levels.market]) { assert.equal(lv.targets.length, 5, "always five targets"); assert.ok(lv.targets.every((t, i) => i === 0 || t.r > lv.targets[i - 1].r), "targets in order"); assert.ok(lv.stop > lv.entry, "a short's stop is above its entry"); }
+  for (const lv of [r.levels.pullback, r.levels.market]) { assert.ok(lv.targets.length <= 5, "do not invent targets to fill the ladder"); assert.ok(lv.targets.every(t => !t.source.includes("volatility multiple"))); assert.ok(lv.targets.every((t, i) => i === 0 || t.r > lv.targets[i - 1].r), "targets in order"); assert.ok(lv.stop > lv.entry, "a short's stop is above its entry"); }
 });
 
 test("Flat market with no evidence is NO TRADE or WATCHING, and both sides score low", () => {
@@ -113,12 +114,12 @@ test("A confirmed pullback in an uptrend can become ENTRY READY with risk-based 
     chart: { bias: "LONG", regime: "TRENDING", trendFrames: 3, planStatus: "READY", bos: "BULLISH", choch: "BULLISH", sweep: "NONE", btcCorrelation: null, btcBeta: null },
     oi: { series: Array.from({ length: 200 }, (_, i) => ({ t: NOW - (200 - i) * H, coins: 1e6 * (1 + i * 0.001) })) }, venues: { binanceTopPositions: 0.6, okxTopPositions: 0.6 }, liquidations: null, funding: { current: 0.0001, intervalHours: 8, history: Array.from({ length: 60 }, () => 0.0001), at: NOW } });
   assert.equal(r.side, "LONG"); assert.ok(r.scores.bullishBias >= 45, "bias " + r.scores.bullishBias);
-  if (r.status === "ENTRY READY") { assert.match(r.sizing, /^Risk 0.5% of equity/); const lv = r.levels.pullback; assert.equal(lv.targets.length, 5); assert.ok(lv.stop < lv.entry); assert.ok(Math.abs(lv.size.qty * (lv.entry - lv.stop + lv.entry * 0.0013) - 50) < 1, "size is the risk divided by loss per unit"); }
+  if (r.status === "ENTRY READY") { assert.match(r.sizing, /^Risk 0.5% of equity/); const lv = r.levels.pullback; assert.ok(lv.targets.length >= 1 && lv.targets.length <= 5); assert.ok(lv.stop < lv.entry); assert.ok(Math.abs(lv.size.qty * (lv.entry - lv.stop + lv.entry * 0.0013) - 50) < 1, "size is the risk divided by loss per unit"); }
   else assert.ok(["AWAITING CONFIRMATION", "AWAITING PULLBACK", "CHASING RISK", "SETUP FORMING"].includes(r.status), r.status);
 });
 
 // ── Outcome scoring (shadow-mode log)
-const ofile = new URL("../app/lib/ws2/outcomes.ts", import.meta.url).pathname;
+const ofile = fileURLToPath(new URL("../app/lib/ws2/outcomes.ts", import.meta.url));
 const omod = new Module(ofile); omod.require = require;
 omod._compile(ts.transpileModule(readFileSync(ofile, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, ofile);
 const { scoreOutcome, summarise } = omod.exports;
@@ -152,7 +153,7 @@ test("Outcome: fill then targets, fill then stop, same-candle conflict counts as
 });
 
 test("Symbols: kPEPE, KPEPE, PEPE and 1000PEPE all resolve to the real Bybit pair; unknown coins resolve to nothing", () => {
-  const sfile = new URL("../app/lib/ws2/symbols.ts", import.meta.url).pathname; const sm = new Module(sfile); sm.require = require;
+  const sfile = fileURLToPath(new URL("../app/lib/ws2/symbols.ts", import.meta.url)); const sm = new Module(sfile); sm.require = require;
   sm._compile(ts.transpileModule(readFileSync(sfile, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, sfile);
   const { resolveBybitSymbol } = sm.exports; const listed = new Set(["BTCUSDT", "1000PEPEUSDT", "10000SATSUSDT", "KASUSDT", "NEARUSDT"]);
   for (const typed of ["kPEPE", "KPEPE", "PEPE", "1000PEPE", "1000pepeusdt", "kpepe"]) assert.equal(resolveBybitSymbol(typed, listed), "1000PEPEUSDT", typed);
@@ -162,7 +163,7 @@ test("Symbols: kPEPE, KPEPE, PEPE and 1000PEPE all resolve to the real Bybit pai
 
 // ── Calibrated rating
 const cal = JSON.parse(readFileSync(new URL("../app/lib/ws2/calibration-data.json", import.meta.url), "utf8"));
-const rfile = new URL("../app/lib/ws2/rating.ts", import.meta.url).pathname; const rmod = new Module(rfile); rmod.require = require;
+const rfile = fileURLToPath(new URL("../app/lib/ws2/rating.ts", import.meta.url)); const rmod = new Module(rfile); rmod.require = require;
 rmod._compile(ts.transpileModule(readFileSync(rfile, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, rfile);
 const { applyCalibration, rate, ratingFeatures, ratingLines } = rmod.exports;
 
@@ -179,7 +180,7 @@ test("Calibration data: built from every pair, honest about the result, ratings 
 
 test("Rating: every reading gets a 1–10 grade with its unseen-data record; grades 1–2 are flagged, never blocked", () => {
   const r = applyCalibration(runWs2(nearInput()), cal);
-  assert.equal(r.version, cal.version); assert.match(r.scoreNote, /^CALIBRATED on [\d,]+ replayed readings from \d+ Bybit crypto pairs/); assert.ok(!r.scoreNote.includes("UNCALIBRATED"));
+  assert.equal(r.version, cal.version + "-structure-targets-v1"); assert.ok(r.calibration.flags.some(flag => flag.includes("Target ladder changed"))); assert.match(r.scoreNote, /^CALIBRATED on [\d,]+ replayed readings from \d+ Bybit crypto pairs/); assert.ok(!r.scoreNote.includes("UNCALIBRATED"));
   assert.match(r.scoreNote, /has not shown a profit edge/);
   const lead = r.calibration.lead; assert.ok(lead && lead.rating >= 1 && lead.rating <= 10 && lead.p > 0 && lead.p < 1);
   assert.match(r.calibration.leadPlain, /finished in profit \d+% of the time and averaged [+−]\d\.\d\dR after fees/);
@@ -214,4 +215,13 @@ test("Weekday flag: a Melbourne Monday or Tuesday is flagged with the reason; th
   assert.ok(applyCalibration({ ...ready(thursday), side: "LONG" }, good, days).calibration.flags.some(f => f.startsWith("🚩 LONG"))); assert.match(thu.calibration.weekday.note, /It is Thursday in Melbourne/);
   assert.ok(mon.explain.some(e => e.q === "Does the day of the week matter?")); assert.ok(ratingLines(thu).some(l => l.startsWith("📅 ")));
   assert.equal(applyCalibration(ready(monday), good).calibration.weekday, null, "without weekday data nothing is assumed");
+});
+
+
+test("shorter ladders close the full position using their saved allocations", () => {
+  const entry = { at: NOW, side: "LONG", status: "ENTRY READY", price: 100, costPct: 0,
+    plan: { entryLow: 100, entryHigh: 100, entry: 100, stop: 90, targets: [105, 110], exitShares: [0.6, 0.4] } };
+  const outcome = scoreOutcome(entry, [{ time: NOW + 1000, open: 100, high: 110, low: 99, close: 100 }], NOW + 2 * 86400000);
+  assert.equal(outcome.result, "TP2");
+  assert.equal(outcome.netR, 0.7);
 });

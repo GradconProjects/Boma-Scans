@@ -253,8 +253,8 @@ export async function runWs2ScannerPipeline(
   const now = options.now ?? started;
   const style: TradingStyle = options.style ?? "DAY";
   const flexibility: FlexibilityMode = options.flexibility ?? "STRICT";
-  const maxPairs = Math.max(1, Math.min(120, options.maxPairs ?? 60));
-  const maxSignals = Math.max(1, Math.min(10, options.maxSignals ?? 6));
+  const maxPairs = Math.max(1, Math.min(200, options.maxPairs ?? 200));
+  const maxSignals = Math.max(1, options.maxSignals ?? 100);
   const cooldownMs = options.cooldownMs ?? WS2_SCANNER_COOLDOWN_MS;
   const dryRun = Boolean(options.dryRun);
   const budgetMs = options.budgetMs ?? 42_000;
@@ -297,7 +297,7 @@ export async function runWs2ScannerPipeline(
 
     const assessment = assessWs2ForSignal(signal, ws2, ws2Error);
     const event = buildWs2ScannerEvent(signal, ws2, options.origin, now, ws2Error, cooldownMs);
-    events.push(event);
+    if (assessment.verdict === "AGREES_READY") events.push(event);
     analysed.push({
       symbol: signal.symbol,
       side: signal.side,
@@ -329,7 +329,7 @@ export async function runWs2ScannerPipeline(
       if (sent > 0) {
         const nextCooldowns = recordCooldowns(
           cooldowns,
-          due.map((s) => ({ symbol: s.symbol, side: s.side })),
+          due.filter((s) => analysed.some((a) => a.symbol === s.symbol && a.side === s.side && a.ws2Verdict === "AGREES_READY")).map((s) => ({ symbol: s.symbol, side: s.side })),
           now,
           cooldownMs,
         );

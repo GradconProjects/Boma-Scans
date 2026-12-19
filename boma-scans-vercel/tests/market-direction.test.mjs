@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import ts from "typescript";
 const require = createRequire(import.meta.url);
-const load = (rel, map = {}) => { const file = new URL(rel, import.meta.url).pathname; const m = new Module(file); m.require = id => map[id] ?? require(id); m._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file); return m.exports; };
+const load = (rel, map = {}) => { const file = fileURLToPath(new URL(rel, import.meta.url)); const m = new Module(file); m.require = id => map[id] ?? require(id); m._compile(ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file); return m.exports; };
 const engine = load("../app/lib/ws2/engine.ts");
 const { marketDirection, marketDirectionLines, correlation } = load("../app/lib/market-direction.ts", { "@/app/lib/ws2/engine": engine });
 const H = 3_600_000, NOW = 1_800_000_000_000;
