@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { EnterTradeButton, MonitoredTrades } from "@/app/components/ws2-trade-monitor";
 import { Button } from "@/components/ui/button";
 import { fmt, type Levels } from "@/app/lib/ws2/engine";
 import { targetMovePct } from "@/app/lib/ws2/entry-plan-lines";
@@ -24,7 +25,7 @@ function Bar({ label, value, tone, hint }: { label: string; value: number; tone:
 function Group({ icon, title, verdict, lines }: { icon: string; title: string; verdict: string; lines: string[] }) {
   return <div className="rounded-xl border border-white/[0.08] bg-slate-950/60 p-3"><p className="text-sm font-bold text-white">{icon} {title}</p><p className="mt-1 text-sm font-semibold text-violet-100">{verdict}</p><ul className="mt-2 space-y-1 text-xs leading-5 text-slate-300">{lines.map(l => <li key={l}>• {l}</li>)}</ul></div>;
 }
-function LevelsCard({ title, lv, side, note, rating }: { title: string; lv: Levels; side: string; note: string; rating?: number | null }) {
+function LevelsCard({ title, lv, side, note, rating, planId, kind }: { title: string; lv: Levels; side: string; note: string; rating?: number | null; planId?: string | null; kind: "pullback" | "market" }) {
   return <div className="rounded-2xl border border-cyan-300/20 bg-slate-950/70 p-4 leading-6">
     <h3 className="mb-4 text-base font-bold text-white">{title}</h3>
     <div className="space-y-3">
@@ -33,6 +34,7 @@ function LevelsCard({ title, lv, side, note, rating }: { title: string; lv: Leve
       {lv.targets.map((target, i) => <div key={target.price} className="flex justify-between rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-3"><span className="font-bold text-emerald-200">🎯 TP{i + 1}</span><span className="font-mono text-xl font-bold text-white">{fmt(target.price)}</span></div>)}
       {!lv.targets.length && <p className="text-sm text-amber-200">No confirmed nearby targets. Wait; no ladder is invented.</p>}
     </div>
+    {!!lv.targets.length && <EnterTradeButton planId={planId} kind={kind} entry={lv.entry}/>}
     <div className="mt-5 space-y-3 border-t border-white/15 pt-4 text-xs text-slate-300">
       <p className="font-bold text-cyan-100">PLAN DETAILS</p><p>{note}</p><p>Reference entry: {fmt(lv.entry)}. Moves and R are gross, before fees; actual fills change them.</p>
       {lv.targets.map((target, i) => <p key={target.price}>TP{i + 1}: +{targetMovePct(side === "SHORT" ? "SHORT" : "LONG", lv.entry, target.price).toFixed(2)}% · {(Math.abs(target.price - lv.entry) / Math.abs(lv.entry - lv.stop)).toFixed(2)}R · close {target.exitPct?.toFixed(1) ?? "unspecified"}%<br/><span className="text-slate-400">{target.source}</span></p>)}
@@ -46,7 +48,7 @@ function LevelsCard({ title, lv, side, note, rating }: { title: string; lv: Leve
   </div>;
 }
 
-function ResultView({ r }: { r: Ws2Result }) {
+function ResultView({ r, planId }: { r: Ws2Result; planId?: string | null }) {
   const s = r.scores;
   return <div className="space-y-3">
     <div className={"rounded-2xl border-2 p-4 " + statusTone(r.status)}>
@@ -54,8 +56,8 @@ function ResultView({ r }: { r: Ws2Result }) {
       <p className="mt-1 text-2xl font-black">{r.status}{r.side ? <span className={r.side === "LONG" ? " text-emerald-300" : " text-rose-300"}> · bias {r.side}</span> : ""}</p>
     </div>
     {r.side && (r.levels.pullback || r.levels.market) && <div className="grid gap-3 lg:grid-cols-2">
-      {r.levels.pullback && <LevelsCard title={"Pullback entry (" + r.side + ")"} lv={r.levels.pullback} side={r.side} rating={r.side ? r.calibration.ratings[r.side].pullback?.rating ?? null : null} note="Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."/>}
-      {r.levels.market && <LevelsCard title={"Market entry now (" + r.side + ")"} lv={r.levels.market} side={r.side} rating={r.side ? r.calibration.ratings[r.side].market?.rating ?? null : null} note="Recalculated from the current price with its own stop and targets. Only for ENTRY READY."/>}
+      {r.levels.pullback && <LevelsCard planId={planId} kind="pullback" title={"Pullback entry (" + r.side + ")"} lv={r.levels.pullback} side={r.side} rating={r.side ? r.calibration.ratings[r.side].pullback?.rating ?? null : null} note="Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."/>}
+      {r.levels.market && <LevelsCard planId={planId} kind="market" title={"Market entry now (" + r.side + ")"} lv={r.levels.market} side={r.side} rating={r.side ? r.calibration.ratings[r.side].market?.rating ?? null : null} note="Recalculated from the current price with its own stop and targets. Only for ENTRY READY."/>}
     </div>}
     <h3 className="pt-3 text-sm font-bold tracking-wide text-cyan-100">SUPPORTING ANALYSIS</h3>
       <p className="mt-1 text-base font-semibold leading-6">✅ What to do: {r.headline}</p>
@@ -195,13 +197,14 @@ function CalibrationReport({ cal }: { cal: Omit<Ws2Calibration, "pairStats"> }) 
 export function Ws2View() {
   const [tab, setTab] = useState<"board" | "analyse" | "log" | "method">("board");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [monitorId, setMonitorId] = useState<string | null>(null);
   const [telegramStatus, setTelegramStatus] = useState("");
   const [coin, setCoin] = useState(""); const [busy, setBusy] = useState(""); const [error, setError] = useState(""); const [result, setResult] = useState<Ws2Result | null>(null);
   const load = useCallback(async () => { try { const d = await (await fetch("/api/ws2", { cache: "no-store" })).json() as Overview; if (d.error) setError(d.error); else setOverview(d); } catch { setError("Whale System 2 is unavailable."); } }, []);
   const analyse = useCallback(async (c: string) => {
     const clean = c.trim(); if (!clean) return;
     setBusy(clean); setError(""); setTelegramStatus("");
-    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); void load(); } else setError(d.error ?? "Analysis failed."); }
+    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; monitorId?: string | null; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setMonitorId(d.monitorId ?? null); setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); void load(); } else setError(d.error ?? "Analysis failed."); }
     catch { setError("Analysis failed."); } finally { setBusy(""); }
   }, [load]);
   useEffect(() => { void load(); const c = new URLSearchParams(window.location.search).get("coin"); if (c) { setCoin(c); void analyse(c); } }, [load, analyse]);
@@ -227,6 +230,7 @@ export function Ws2View() {
     {telegramStatus && <p role="status" className="mt-3 text-sm text-cyan-200">{telegramStatus}</p>}
     {error && <p className="mt-3 text-sm text-amber-200">{error}</p>}
 
+    <MonitoredTrades/>
     {tab === "board" && <section className="mt-4 space-y-3">
       <p className="text-sm leading-6 text-slate-300">Every coin System 2 has read in the last 24 hours, best opportunity first. The automatic scan covers your watchlist every 15 minutes and rotates through the {st?.universe || "watchlist-only"}{st?.universe ? " most-traded Bybit pairs" : ""}, about once an hour. Most rows will say wait or no trade; that is the system working.</p>
       {st && <p className="flex flex-wrap items-center gap-3 text-xs text-slate-300"><label>Scan the top <select value={st.universe} onChange={e => void save({ universe: Number(e.target.value) })} className="rounded border border-white/10 bg-slate-900 px-1 py-0.5"><option value={0}>0 (watchlist only)</option><option value={20}>20</option><option value={40}>40</option><option value={80}>80</option></select> Bybit pairs by turnover</label><label className="flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Whale board alerts</label><Button type="button" size="sm" variant="ghost" onClick={() => void load()} className="rounded-lg">Refresh</Button></p>}
@@ -268,7 +272,7 @@ export function Ws2View() {
           <span className="text-slate-500">Scheduler: {overview?.schedule ? (overview.schedule.ok ? "running" : "not registered" + (overview.schedule.error ? " (" + overview.schedule.error + ")" : "")) : "not available here"}</span>
         </div>
       </div>}
-      {result ? <ResultView r={result}/> : <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">Type a coin and press Analyse. Nothing is traded; this system only analyses and records.</p>}
+      {result ? <ResultView r={result} planId={monitorId}/> : <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">Type a coin and press Analyse. Nothing is traded; this system only analyses and records.</p>}
     </section>}
 
     {tab === "log" && overview && <section className="mt-4 space-y-4">

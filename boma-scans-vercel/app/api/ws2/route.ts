@@ -1,3 +1,4 @@
+import { registerTradePlan } from "@/app/server/ws2-trade-monitor";
 import { readOwnerRecord } from "@/app/server/telegram-delivery";
 import { sendWs2Analyses } from "@/app/server/ws2-telegram";
 import { NextRequest, NextResponse } from "next/server";
@@ -31,8 +32,9 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({})) as { action?: string; coin?: string; watch?: string[]; alerts?: boolean; universe?: number; equity?: number; riskPct?: number; leverage?: number; ratingFilter?: string | number; ratingPlan?: string; limitTelegramByRating?: boolean };
   if (body.action === "analyse") {
     const coin = String(body.coin ?? "").replace(/[^A-Za-z0-9]/g, ""); if (!coin) return reply({ error: "Which coin?" }, 400);
-    try { const { result } = await analyseWs2(coin); const telegram = await sendWs2Analyses([result], request.nextUrl.origin, "manual"); return reply({ result, telegram }); } catch (error) { return reply({ error: error instanceof Error ? error.message : "Analysis failed." }, 502); }
+    try { const { result } = await analyseWs2(coin); const telegram = await sendWs2Analyses([result], request.nextUrl.origin, "manual"); const monitorId = await registerTradePlan(result).catch(() => null); return reply({ result, telegram, monitorId }); } catch (error) { return reply({ error: error instanceof Error ? error.message : "Analysis failed." }, 502); }
   }
   if (body.action === "settings") return reply({ settings: await saveWs2Settings({ ...body, ratingFilter: body.ratingFilter as RatingChoice | undefined, ratingPlan: body.ratingPlan as RatingPlan | undefined } as Partial<Ws2Settings>) });
   return reply({ error: "Unknown action." }, 400);
 }
+

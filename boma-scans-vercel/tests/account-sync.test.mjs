@@ -146,3 +146,18 @@ test('Telegram buttons on an old menu still process a fresh user click',async()=
   assert.equal(commands.at(-1)[2],'/timeframe 4h');
  }finally{globalThis.fetch=original;}
 });
+
+
+test('WS2 Telegram callbacks preserve the exact plan choice and custom fill reply',async()=>{
+ const original=globalThis.fetch; user={userId:'alice',email:'alice@example.test'};
+ const id='a'.repeat(24), before=commands.length;
+ try {
+  globalThis.fetch=async()=>({ok:true,json:async()=>({ok:true,result:[
+   {update_id:4,callback_query:{id:'entry-click',data:'ws2enter:'+id+':m',from:{id:123456},message:{date:1,chat:{id:123456}}}},
+   {update_id:5,message:{text:'101.25',date:Math.floor(Date.now()/1000),chat:{id:123456},from:{id:123456},reply_to_message:{text:'WS2 fill '+id+' p'}}},
+   {update_id:6,callback_query:{id:'close-click',data:'ws2close:'+id+'m',from:{id:123456},message:{date:1,chat:{id:123456}}}},
+  ]})});
+  await pollMod.exports.POST(request('POST'));
+  assert.deepEqual(commands.slice(before).map(c=>c[2]),['/ws2enter '+id+' m','/ws2enter '+id+' p 101.25','/ws2close '+id+'m']);
+ } finally {globalThis.fetch=original;}
+});

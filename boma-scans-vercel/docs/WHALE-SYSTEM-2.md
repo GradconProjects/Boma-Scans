@@ -223,3 +223,16 @@ System 2 is a general engine. No coin has special rules; NEAR is only the regres
 4. Change `WS2_WEIGHTS` / `WS2_THRESHOLDS`, bump `WS2_VERSION`, and keep the old log entries untouched so versions can be compared.
 5. Only after that, consider fitting a probability model (logistic or isotonic) and replacing the UNCALIBRATED label.
 
+
+
+## Owner-entered trade monitoring
+
+Each usable pullback and market card has its own **I entered this trade** action and an editable actual entry price. Telegram reports have separate plan-price and actual-fill buttons for both plans. A saved server snapshot binds each action to the exact report; later analyses cannot replace its stop, targets or allocations. This records a manual trade, never places an order. Entry is accepted only between the original stop and TP1 and within 24 hours of the report. A connected database is required; there is deliberately no ephemeral monitoring fallback.
+
+The existing /api/cron/monitor processes owner Telegram taps, then checks opted-in trades before draining the scanner/whale queue. Its normal database schedule is every five minutes (the GitHub fallback is slower). Telegram taps/replies start monitoring when processed, not retroactively at exchange fill time. Up to 20 active/review trades are supported; oldest checks get priority when the request budget is reached.
+
+Alerts cover halfway from recorded entry to TP1, the midpoint of each subsequent TP leg, target price touches, halfway towards the original stop, and the stop. Milestones fire once and are LONG/SHORT symmetric. A fresh last-traded price is combined with up to 1,000 closed one-minute candles. A candle beginning before entry is excluded; the partial entry minute can therefore contain unobserved touches. Missing history is shown, never backfilled by an invented path. Same-window target/stop ambiguity is treated conservatively as a stop review. Final-target or stop touch pauses monitoring for position review; it does not claim the exchange closed the trade.
+
+The owner can mark **I closed this trade** in Telegram or the monitored-trades list. Database revision guards prevent overlapping cron writes from resurrecting a closed trade; repeated entry taps return the original record. Original stops are never moved. Failed/unconfirmed Telegram delivery is exposed in the monitor list; existing delivery claims avoid retries that could duplicate uncertain sends. Monitor notifications use only the opted-in ws2:trade:<saved-trade-id>: policy prefix; older automatic alert families remain blocked.
+
+Pure crossing tests and Postgres-backed persistence/API tests use no network requests, real credentials, Telegram sends or production state changes.

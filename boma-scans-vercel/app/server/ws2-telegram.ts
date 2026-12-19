@@ -1,3 +1,4 @@
+import { registerTradePlan, enteredButtons } from "@/app/server/ws2-trade-monitor";
 import { ws2RatedLines } from "@/app/lib/ws2/calibrated";
 import type { Ws2Rated } from "@/app/lib/ws2/rating";
 import { DEFAULT_RATING_FILTER, type RatingFilter } from "@/app/lib/ws2/rating-filter";
@@ -37,7 +38,9 @@ export async function sendWs2Analyses(
     loadCooldown?: () => Promise<Record<string, number>>;
     saveCooldown?: (value: Record<string, number>) => Promise<void>;
     now?: () => number;
+    registerTradePlan?: typeof registerTradePlan;
   } = {
+    registerTradePlan,
     telegramConfig,
     deliverEvents,
     ws2RatedLines,
@@ -68,14 +71,16 @@ export async function sendWs2Analyses(
   try {
     const config = await deps.telegramConfig();
     if (!config?.enabled) return { sent: 0, filtered: 0, errors: ["Telegram is not connected or alerts are disabled."], holds };
-    const events = entries.map(result => ({
+    const events = await Promise.all(entries.map(async result => {
+      const id = await deps.registerTradePlan?.(result).catch(() => null);
+      return ({
       key: force
         ? `ws2:analysis:button:${result.symbol}:${now}`
         : `ws2:analysis:${result.symbol}:${Math.floor(now / WS2_SCANNER_COOLDOWN_MS)}`,
       symbol: result.symbol,
       lines: deps.ws2RatedLines(result, filter),
-      buttons: [{ text: "🎓 Calibrated rating", data: "rating" }],
-    }));
+      buttons: [...(id ? enteredButtons(id, result) : []), { text: "🎓 Calibrated rating", data: "rating" }],
+    }); }));
     const delivered = await deps.deliverEvents(config, events, origin);
     const duplicates = delivered.duplicates ?? [];
     for (const symbol of duplicates) {
@@ -98,3 +103,4 @@ export async function sendWs2Analyses(
     return { sent: 0, filtered: 0, errors: ["Telegram delivery could not be confirmed. Analysis is still available in the app."], holds };
   }
 }
+

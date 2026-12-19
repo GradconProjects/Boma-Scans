@@ -1,3 +1,4 @@
+import { startTrade, closeTrade, tradeConfirmation, registerTradePlan, enteredButtons } from "@/app/server/ws2-trade-monitor";
 import { env } from "@/app/server/env";
 import {memory,recordKey} from "@/app/server/memory-store";
 import {telegramCall,telegramChunks} from "@/app/server/telegram";
@@ -62,6 +63,20 @@ export async function handleCommand(userId:string,chatId:string,text:string,orig
  const token=env.TELEGRAM_BOT_TOKEN!;
  const send=async(message:string,keyboard:boolean|Record<string,unknown>=false,html=false)=>{const chunks=telegramChunks(message);for(const [index,chunk] of chunks.entries())await telegramCall(token,"sendMessage",{chat_id:chatId,text:chunk,...(html?{parse_mode:"HTML"}:{}),...(keyboard&&index===chunks.length-1?{reply_markup:keyboard===true?menu(origin):keyboard}:{})});};
  const {command,args}=parseBotCommand(text);const settings=await workspace(userId);
+ if(command==="/ws2enter") {
+  const [id, choice, rawFill] = args;
+  try {
+   if(!["p","m"].includes(choice)) throw new Error("Choose a pullback or market signal button.");
+   const trade = await startTrade(id, choice==="p"?"pullback":"market", rawFill===undefined?undefined:Number(rawFill));
+   await send(renderTelegramHtml(tradeConfirmation(trade)), keyboardRows([{text:"✅ I closed this trade",data:"ws2close:"+trade.id}]), true);
+  } catch(error) { await send(error instanceof Error?error.message:"Could not start monitoring."); }
+  return;
+ }
+ if(command==="/ws2close") {
+  try { await closeTrade(args[0]??""); await send("✅ Monitoring stopped. Your exchange position was not changed."); }
+  catch(error) { await send(error instanceof Error?error.message:"Could not close monitor."); }
+  return;
+ }
  if(["/start","/menu","/help"].includes(command)) {
   await send("📡 BOMA SCANS — CONTROL CENTRE\n\nType a pair: BTCUSDT\n/analyse ETHUSDT 1h\n/timeframe 1h | 2h | 4h\n/style DAY | SCALP | SWING | POSITION\n/targets TA | LADDER\n/entered BTCUSDT [price] · /skip BTCUSDT · /status\n/monitor BTCUSDT · /unmonitor BTCUSDT · /unmonitor all · /clearwatch\n/why BTCUSDT (plain-English read) · /review BTCUSDT\n/ai anthropic | openai | off\n/wentered SOL LONG 150.2 · /wexit SOL (whale early warning)\n/positioning SOL [LONG|SHORT] (whales vs smart money vs Bybit crowd)\n/ws2 NEAR (Whale System 2: independent scores, shadow mode)\n/market (overall direction, BTC vs coins, who rules)\n/quiet on | off (on = only confirmed entries are pushed)\n/windows backtested | all (when entry calls may be pushed)\n/risk STRICT | BALANCED | FLEXIBLE\n/equity 10000\n/fee 0.055\n/slippage 0.02\n/interval 15 | 30 | 60 | 180\n/autoscan on | off\n/direction BOTH | LONG | SHORT\n/filter ALL | LOW | MEDIUM | HIGH\n/rating ALL | 1-10 (Whale System 2 calibrated grade; pullback and market stay separate)\n/alerts on | off\n/settings · /scan · /trades\n\nTelegram commands sync with your website settings. Keep the website open on one device for command processing. Full dashboard opens all chart, journal and risk controls inside Telegram. No exchange orders are placed.",true);return;
  }
@@ -163,7 +178,8 @@ export async function handleCommand(userId:string,chatId:string,text:string,orig
   await send("🐋² Whale System 2 is reading "+coin+"…");
   const {analyseWs2}=await import("@/app/server/ws2/store");const {ws2RatedLines:ws2Lines}=await import("@/app/lib/ws2/calibrated");
   const {result}=await analyseWs2(coin);
-  await send(renderTelegramHtml([...ws2Lines(result),"🔗 Open in app: "+origin+"/whales-2?coin="+coin]),true,true);return;
+  const planId = await registerTradePlan(result).catch(() => null);
+  await send(renderTelegramHtml([...ws2Lines(result),"🔗 Open in app: "+origin+"/whales-2?coin="+coin]),planId ? keyboardRows(enteredButtons(planId, result)) : true,true);return;
  }
  if(command==="/positioning"||command==="/pos") {
   const coin=(args[0]??"").toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/USDT$/,"");if(!coin){await send("Use /positioning SOL or /positioning SOL SHORT.");return;}
@@ -253,3 +269,4 @@ export async function handleCommand(userId:string,chatId:string,text:string,orig
  }
  await send("Unknown command or invalid setting. Send /menu for buttons and examples.",true);
 }
+
