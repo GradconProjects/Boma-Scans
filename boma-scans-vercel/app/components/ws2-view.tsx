@@ -180,12 +180,13 @@ function CalibrationReport({ cal }: { cal: Omit<Ws2Calibration, "pairStats"> }) 
 export function Ws2View() {
   const [tab, setTab] = useState<"board" | "analyse" | "log" | "method">("board");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [telegramStatus, setTelegramStatus] = useState("");
   const [coin, setCoin] = useState(""); const [busy, setBusy] = useState(""); const [error, setError] = useState(""); const [result, setResult] = useState<Ws2Result | null>(null);
   const load = useCallback(async () => { try { const d = await (await fetch("/api/ws2", { cache: "no-store" })).json() as Overview; if (d.error) setError(d.error); else setOverview(d); } catch { setError("Whale System 2 is unavailable."); } }, []);
   const analyse = useCallback(async (c: string) => {
     const clean = c.trim(); if (!clean) return;
-    setBusy(clean); setError("");
-    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; error?: string }; if (d.result) { setResult(d.result); setTab("analyse"); void load(); } else setError(d.error ?? "Analysis failed."); }
+    setBusy(clean); setError(""); setTelegramStatus("");
+    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.skipped ? "No Telegram signal: this analysis is not entry ready." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); void load(); } else setError(d.error ?? "Analysis failed."); }
     catch { setError("Analysis failed."); } finally { setBusy(""); }
   }, [load]);
   useEffect(() => { void load(); const c = new URLSearchParams(window.location.search).get("coin"); if (c) { setCoin(c); void analyse(c); } }, [load, analyse]);
@@ -196,11 +197,12 @@ export function Ws2View() {
     <h1 className="mt-1 text-3xl font-bold text-white">🐋² Whale System 2</h1>
     <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">A stricter second opinion. It scores direction, entry timing, exhaustion and data quality separately, and it is allowed to say <b>no trade</b>. It reads the same market and whale data as the other systems but changes nothing in them. It runs in shadow mode: every signal is logged and scored later, so its accuracy is measured before it is trusted.</p>
     <div className="mt-4 flex flex-wrap gap-2">{(["board", "analyse", "log", "method"] as const).map(t => <Button key={t} type="button" size="sm" variant={tab === t ? "default" : "outline"} onClick={() => setTab(t)} className="rounded-xl">{t === "board" ? "Market board" + (overview ? " · " + overview.board.length : "") : t === "analyse" ? "Analyse one coin" : t === "log" ? "Signal log & performance" + (overview ? " · " + overview.log.length : "") : "Data sources & method"}</Button>)}</div>
+    {telegramStatus && <p role="status" className="mt-3 text-sm text-cyan-200">{telegramStatus}</p>}
     {error && <p className="mt-3 text-sm text-amber-200">{error}</p>}
 
     {tab === "board" && <section className="mt-4 space-y-3">
       <p className="text-sm leading-6 text-slate-300">Every coin System 2 has read in the last 24 hours, best opportunity first. The automatic scan covers your watchlist every 15 minutes and rotates through the {st?.universe || "watchlist-only"}{st?.universe ? " most-traded Bybit pairs" : ""}, about once an hour. Most rows will say wait or no trade; that is the system working.</p>
-      {st && <p className="flex flex-wrap items-center gap-3 text-xs text-slate-300"><label>Scan the top <select value={st.universe} onChange={e => void save({ universe: Number(e.target.value) })} className="rounded border border-white/10 bg-slate-900 px-1 py-0.5"><option value={0}>0 (watchlist only)</option><option value={20}>20</option><option value={40}>40</option><option value={80}>80</option></select> Bybit pairs by turnover</label><label className="flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Telegram alert when any scanned coin becomes ENTRY READY</label><Button type="button" size="sm" variant="ghost" onClick={() => void load()} className="rounded-lg">Refresh</Button></p>}
+      {st && <p className="flex flex-wrap items-center gap-3 text-xs text-slate-300"><label>Scan the top <select value={st.universe} onChange={e => void save({ universe: Number(e.target.value) })} className="rounded border border-white/10 bg-slate-900 px-1 py-0.5"><option value={0}>0 (watchlist only)</option><option value={20}>20</option><option value={40}>40</option><option value={80}>80</option></select> Bybit pairs by turnover</label><label className="flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Send automatic ENTRY READY whale signals to Telegram</label><Button type="button" size="sm" variant="ghost" onClick={() => void load()} className="rounded-lg">Refresh</Button></p>}
       {overview && overview.board.length === 0 ? <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">No readings yet. The first automatic scan fills this within 15 minutes, or analyse a coin yourself.</p>
         : overview && <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-slate-950/40"><table className="w-full text-xs"><thead><tr className="text-left text-slate-500">{["Coin", "Status", "Bias", "Rating", "Opp.", "Bull / Bear", "Entry L / S", "Exh.", "Data", "Squeeze stage", "Whales", "Top traders", "Read"].map(h => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
           <tbody>{overview.board.map(b => <tr key={b.symbol} onClick={() => { setCoin(b.coin); void analyse(b.symbol); }} className="cursor-pointer border-t border-white/[0.05] align-top hover:bg-white/[0.04]">
@@ -225,7 +227,7 @@ export function Ws2View() {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {st.watch.map(c => <span key={c} className="rounded-full border border-white/10 px-2 py-0.5 font-mono">{c} <button type="button" aria-label={"Remove " + c} onClick={() => void save({ watch: st.watch.filter(x => x !== c) })} className="ml-1 text-rose-300">×</button></span>)}
           {result && !st.watch.includes(result.coin) && st.watch.length < 8 && <Button type="button" size="sm" variant="outline" onClick={() => void save({ watch: [...st.watch, result.coin] })} className="rounded-lg">+ Watch {result.coin}</Button>}
-          <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Telegram alert on ENTRY READY</label>
+          <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Send automatic ENTRY READY whale signals to Telegram</label>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <label>Equity $ <input type="number" defaultValue={st.equity} onBlur={e => void save({ equity: Number(e.target.value) })} className="w-24 rounded border border-white/10 bg-slate-900 px-1 py-0.5 font-mono"/></label>

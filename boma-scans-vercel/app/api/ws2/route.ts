@@ -1,3 +1,4 @@
+import { sendWs2Analyses } from "@/app/server/ws2-telegram";
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerUser } from "@/app/server/owner-auth";
 import { analyseWs2, saveWs2Settings, scoreWs2Log, ws2Board, ws2Log, ws2Settings } from "@/app/server/ws2/store";
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({})) as { action?: string; coin?: string; watch?: string[]; alerts?: boolean; universe?: number; equity?: number; riskPct?: number; leverage?: number };
   if (body.action === "analyse") {
     const coin = String(body.coin ?? "").replace(/[^A-Za-z0-9]/g, ""); if (!coin) return reply({ error: "Which coin?" }, 400);
-    try { const { result } = await analyseWs2(coin); return reply({ result }); } catch (error) { return reply({ error: error instanceof Error ? error.message : "Analysis failed." }, 502); }
+    try { const { result } = await analyseWs2(coin); const telegram = await sendWs2Analyses([result], request.nextUrl.origin, "manual"); return reply({ result, telegram }); } catch (error) { return reply({ error: error instanceof Error ? error.message : "Analysis failed." }, 502); }
   }
   if (body.action === "settings") return reply({ settings: await saveWs2Settings(body) });
   return reply({ error: "Unknown action." }, 400);

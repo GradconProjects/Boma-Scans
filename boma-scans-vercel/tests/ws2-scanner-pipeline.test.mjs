@@ -209,7 +209,7 @@ test("pipeline analyses with WS2 first, sends LONG and SHORT equally, and enforc
     analyseWithWs2: async (symbol) => {
       ws2Order.push("ws2:" + symbol);
       return symbol === "SOLUSDT"
-        ? makeWs2({ coin: "SOL", symbol: "SOLUSDT", side: "LONG", status: "ENTRY READY" })
+        ? makeWs2({ coin: "SOL", symbol: "SOLUSDT", side: signals.find(signal => signal.symbol === symbol).side, status: "ENTRY READY" })
         : makeWs2({ coin: "WIF", symbol: "WIFUSDT", side: "SHORT", status: "ENTRY READY" });
     },
     saveWs2Readings: async () => undefined,
@@ -306,4 +306,76 @@ test("dryRun analyses with WS2 and produces Telegram message without sending or 
   assert.equal(writeCalled, false);
   assert.equal(res.analysed.length, 1);
   assert.ok(res.analysed[0].lines.length > 10);
+});
+
+
+const whaleDelivery = loadTs("app/server/ws2-telegram.ts");
+
+for (const source of ["manual", "automatic"]) {
+  test(source + " whale analysis sends every entry-ready pair and excludes non-entry verdicts", async () => {
+    const events = [];
+    const result = await whaleDelivery.sendWs2Analyses([
+      makeWs2(),
+      makeWs2({ symbol: "WIFUSDT", coin: "WIF", side: "SHORT" }),
+      ...["WATCHING", "NO TRADE", "AWAITING PULLBACK", "DATA UNAVAILABLE"].map(status => makeWs2({ status })),
+      makeWs2({ side: null }),
+    ], "https://boma-scans.vercel.app", source, {
+      telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+      ws2RatedLines: reading => [reading.headline],
+      deliverEvents: async (_config, batch) => {
+        events.push(...batch);
+        return { sent: batch.length, errors: [], filtered: 0 };
+      },
+    });
+    assert.equal(result.sent, 2);
+    assert.equal(result.skipped, 5);
+    assert.deepEqual(events.map(event => event.symbol), ["SOLUSDT", "WIFUSDT"]);
+    for (const event of events) {
+      assert.equal(policy.telegramDecision(event.key, { mode: "ENTRIES_ONLY", enteredCoins: [] }).send, true);
+      assert.match(event.lines.join("\n"), /ENTRY READY/);
+    }
+  });
+}
+
+test("non-entry whale readings never load Telegram configuration or send messages", async () => {
+  const result = await whaleDelivery.sendWs2Analyses([makeWs2({ status: "NO TRADE" })], "https://example.com", "manual", {
+    telegramConfig: async () => { throw new Error("must not be called"); },
+  });
+  assert.equal(result.sent, 0);
+  assert.equal(result.skipped, 1);
+  assert.deepEqual(result.errors, []);
+});
+
+test("disabled Telegram and delivery errors are reported without losing the analysis", async () => {
+  const disabled = await whaleDelivery.sendWs2Analyses([makeWs2()], "https://example.com", "manual", {
+    telegramConfig: async () => ({ enabled: false, chatId: "12345" }),
+  });
+  assert.equal(disabled.sent, 0);
+  assert.match(disabled.errors[0], /disabled/);
+  const failed = await whaleDelivery.sendWs2Analyses([makeWs2()], "https://example.com", "manual", {
+    telegramConfig: async () => { throw new Error("private-token-must-not-leak"); },
+  });
+  assert.equal(failed.sent, 0);
+  assert.ok(failed.errors.length);
+  assert.doesNotMatch(failed.errors.join(" "), /private-token/);
+});
+
+test("scanner pipeline retains non-entry analyses but never pushes them", async () => {
+  const readings = [makeWs2({ status: "NO TRADE" }), makeWs2({ side: "SHORT" }), null];
+  for (const reading of readings) {
+    let deliveries = 0;
+    const result = await pipeline.runWs2ScannerPipeline({ origin: "https://example.com" }, {
+      scanSignals: async () => ({ universe: 1, scanned: 1, skippedForTime: 0, signals: [makeSignal()], errors: [] }),
+      analyseWithWs2: async () => { if (!reading) throw new Error("unavailable"); return reading; },
+      saveWs2Readings: async () => {},
+      loadWs2Settings: async () => ({ equity: 10000 }),
+      loadTelegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+      deliver: async () => { deliveries++; return { sent: 1, filtered: 0, errors: [] }; },
+      readRecord: async () => null,
+      writeRecord: async () => {},
+    });
+    assert.equal(result.analysed.length, 1);
+    assert.equal(result.sent, 0);
+    assert.equal(deliveries, 0);
+  }
 });
