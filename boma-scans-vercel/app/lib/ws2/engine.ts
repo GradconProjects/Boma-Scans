@@ -45,7 +45,7 @@ export type Component = { key: string; label: string; weight: number; available:
 export type Levels = { kind: "PULLBACK" | "MARKET"; entryLow: number; entryHigh: number; entry: number; stop: number; stopAtr: number; targets: Array<{ price: number; r: number; source: string; exitPct?: number }>; weightedR: number; targetPolicy?: string; size: { riskUsd: number; qty: number; notional: number; margin: number; estLiquidation: number; liquidationSafe: boolean } };
 export const WS2_RISK_USD_MIN = 30;
 export const WS2_RISK_USD_MAX = 50;
-export const WS2_TARGET_POLICY = "R_LADDER_V1";
+export const WS2_TARGET_POLICY = "STRUCTURE_ATR_V2";
 export function strategyRiskUsd(settings: { equity: number; riskPct: number }) {
   const raw = settings.equity * settings.riskPct / 100;
   return Math.min(WS2_RISK_USD_MAX, Math.max(WS2_RISK_USD_MIN, Number.isFinite(raw) ? raw : WS2_RISK_USD_MAX));
@@ -315,11 +315,17 @@ export function runWs2(input: Ws2Input, params: Ws2Params = { weights: WS2_WEIGH
       : (p1.lows.length ? last(p1.lows)!.price : Math.min(...h1.slice(-20).map(c => c.low)));
     const stop = side === "SHORT" ? Math.max(swing, entryHigh) + atr1h : Math.min(swing, entryLow) - atr1h;
     const risk = Math.abs(entry - stop); if (!(risk > 0)) return null;
-    const targets = strategyTargets(side, entry, risk);
+    const p4 = pivots(h4.slice(-90), 2), pd = pivots(d1.slice(-60), 2);
+    const candidates = [
+      ...(side === "LONG" ? p1.highs : p1.lows).map(p => ({ price: p.price, source: "1h swing" })),
+      ...(side === "LONG" ? p4.highs : p4.lows).map(p => ({ price: p.price, source: "4h swing" })),
+      ...(side === "LONG" ? pd.highs : pd.lows).map(p => ({ price: p.price, source: "daily swing" })),
+    ];
+    const targets = structureTargets(candidates, side, entry, risk, h1, input.settings.feePct, input.settings.slippagePct);
     const weightedR = Number(targets.reduce((sum, target) => sum + target.r * (target.exitPct ?? 0) / 100, 0).toFixed(2));
     const s = input.settings; const riskUsd = strategyRiskUsd(s); const perUnit = risk + entry * (2 * s.feePct + s.slippagePct) / 100; const qty = riskUsd / perUnit; const notional = qty * entry;
-    const estLiquidation = side === "LONG" ? entry * (1 - 1 / s.leverage + 0.005) : entry * (1 + 1 / s.leverage - 0.005);
-    return { kind, entryLow, entryHigh, entry, stop, stopAtr: Number((risk / atr1h).toFixed(2)), targets, weightedR, targetPolicy: WS2_TARGET_POLICY, size: { riskUsd, qty, notional, margin: notional / s.leverage, estLiquidation, liquidationSafe: side === "LONG" ? estLiquidation < stop - 0.5 * atr1h : estLiquidation > stop + 0.5 * atr1h } };
+    const { estLiquidation, liquidationSafe } = checkEstimatedLiquidation(side, entry, stop, s.leverage, atr1h);
+    return { kind, entryLow, entryHigh, entry, stop, stopAtr: Number((risk / atr1h).toFixed(2)), targets, weightedR, targetPolicy: WS2_TARGET_POLICY, size: { riskUsd, qty, notional, margin: notional / s.leverage, estLiquidation, liquidationSafe } };
   };
 
   // ── Entry quality: location, lower-timeframe confirmation, structure, reward; minus exhaustion
@@ -425,7 +431,7 @@ export function ws2Lines(r: Ws2Result): string[] {
     "📈 Open interest: " + (r.oi?.read ?? "UNAVAILABLE"),
     "🔥 Long squeeze: " + r.squeeze.long.stage + " · Short squeeze: " + r.squeeze.short.stage,
     "₿ " + r.btc.verdict,
-    ...(lv && r.side ? ["", "📐 LEVELS IF IT ACTIVATES (" + r.side + ", pullback entry)", "👉 Entry " + fmt(lv.entryLow) + " – " + fmt(lv.entryHigh), "❌ Stop " + fmt(lv.stop) + " (" + lv.stopAtr + " ATR past the swing)", ...lv.targets.map((t, i) => { const rLabel = t.r + "R"; const source = (t.source ?? "").trim(); const reward = !source ? rLabel : source === rLabel || source.startsWith(rLabel + " ") || source.startsWith(rLabel + " ·") || source.startsWith(rLabel + "·") ? source : rLabel + " · " + source; return "🎯 TP" + (i + 1) + " " + fmt(t.price) + " · " + reward; }), "⚖️ Half at 1.5R, then stop to entry; rest at 2R. Weighted reward " + lv.weightedR + "R"] : []),
+    ...(lv && r.side ? ["", "📐 LEVELS IF IT ACTIVATES (" + r.side + ", pullback entry)", "👉 Entry " + fmt(lv.entryLow) + " – " + fmt(lv.entryHigh), "❌ Stop " + fmt(lv.stop) + " (" + lv.stopAtr + " ATR past the swing)", ...lv.targets.map((t, i) => { const rLabel = t.r + "R"; const source = (t.source ?? "").trim(); const reward = !source ? rLabel : source === rLabel || source.startsWith(rLabel + " ") || source.startsWith(rLabel + " ·") || source.startsWith(rLabel + "·") ? source : rLabel + " · " + source; return "🎯 TP" + (i + 1) + " " + fmt(t.price) + " · " + reward; }), "⚖️ Follow the saved close allocations. Weighted reward " + lv.weightedR + "R"] : []),
     "", "💰 Size: " + r.sizing,
     "", "⏳ WAIT FOR", ...r.activate.map(a => "• " + a),
     "⛔ INVALID IF", ...r.invalidate.slice(0, 3).map(a => "• " + a),
@@ -435,7 +441,7 @@ export function ws2Lines(r: Ws2Result): string[] {
 }
 
 export function targetAllocations(count: number): number[] {
-  const weights = [30, 25, 20, 15, 10].slice(0, count);
+  const weights = count === 1 ? [100] : count === 2 ? [50, 50] : [50, 30, 20].slice(0, count);
   const sum = weights.reduce((a, b) => a + b, 0);
   return weights.map(weight => weight / sum);
 }
@@ -450,7 +456,7 @@ export function strategyTargets(side: Side, entry: number, risk: number) {
   ];
 }
 
-/** Kept for saved tests of the previous nearby-structure ladder. Live plans use strategyTargets. */
+/** Nearby confirmed structure bounded by the last 24h range and six hourly ATRs; no synthetic fillers. */
 export function structureTargets(
   candidates: Array<{ price: number; source: string }>,
   side: Side,
@@ -463,19 +469,34 @@ export function structureTargets(
   const recent = candles.slice(-24);
   if (recent.length < 24 || !(entry > 0) || !(risk > 0)) return [];
   const range = Math.max(...recent.map(c => c.high)) - Math.min(...recent.map(c => c.low));
+  const volatility = atr(candles);
+  if (!volatility || !Number.isFinite(range) || range <= 0) return [];
+  const distanceCap = Math.min(range, 6 * volatility);
   const cost = entry * (2 * feePct + slippagePct) / 100;
-  const separation = Math.max(range * 0.025, cost);
+  const separation = Math.max(distanceCap * 0.025, cost);
   const sign = side === "LONG" ? 1 : -1;
   const eligible = candidates
     .filter(c => Number.isFinite(c.price) && c.price > 0)
     .map(c => ({ ...c, distance: sign * (c.price - entry) }))
-    .filter(c => c.distance > cost * 1.5 && c.distance <= range)
+    .filter(c => c.distance > cost * 1.5 && c.distance <= distanceCap)
     .sort((a, b) => a.distance - b.distance);
   const chosen: typeof eligible = [];
   for (const c of eligible) {
-    if (chosen.length === 5) break;
+    if (chosen.length === 3) break;
     if (!chosen.length || c.distance - chosen[chosen.length - 1].distance >= separation) chosen.push(c);
   }
   const shares = targetAllocations(chosen.length);
   return chosen.map((c, i) => ({ price: c.price, r: c.distance / risk, source: c.source, exitPct: shares[i] * 100 }));
+}
+
+
+
+/** Isolated USDT estimate only: 0.5% maintenance margin and no extra collateral. Actual venue tiers/fees differ. */
+export function checkEstimatedLiquidation(side: Side, entry: number, stop: number, leverage: number, atrValue: number, maintenanceRate = 0.005) {
+  const valid = [entry, stop, leverage, atrValue, maintenanceRate].every(Number.isFinite) && entry > 0 && stop > 0 && leverage > 0 && atrValue > 0 && maintenanceRate >= 0 && maintenanceRate < 1;
+  if (!valid) return { estLiquidation: NaN, liquidationSafe: false };
+  const estLiquidation = side === "LONG" ? entry * (1 - 1 / leverage) / (1 - maintenanceRate) : entry * (1 + 1 / leverage) / (1 + maintenanceRate);
+  const correctStop = side === "LONG" ? stop < entry : stop > entry;
+  const liquidationSafe = correctStop && estLiquidation > 0 && (side === "LONG" ? estLiquidation < stop - 0.5 * atrValue : estLiquidation > stop + 0.5 * atrValue);
+  return { estLiquidation, liquidationSafe };
 }
