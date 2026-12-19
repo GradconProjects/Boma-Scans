@@ -4,10 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ArrowUpRight, Check, ChartNoAxesCombined } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
-import { buildAdaptiveLeveragePlan } from "@/app/before-telegram/_src/lib/leverage";
-import { formatPrice, type ScannerRow } from "@/app/before-telegram/_src/lib/market";
-import { isMediumRiskTake } from "@/app/before-telegram/_src/lib/recommendations";
-import { EntryInstructions } from "@/app/before-telegram/_src/components/entry-instructions";
+import { buildAdaptiveLeveragePlan } from "@/app/lib/chatgpt-scanner/leverage";
+import { formatPrice, type ScannerRow } from "@/app/lib/chatgpt-scanner/market";
+import { isMediumRiskTake } from "@/app/lib/chatgpt-scanner/recommendations";
 
 export function OpportunityRow({row, active, live, equity, onSelect, onTrade}: {
   row: ScannerRow; active: boolean; live: boolean; equity: number;
@@ -41,7 +40,7 @@ export function OpportunityRow({row, active, live, equity, onSelect, onTrade}: {
       <CollapsibleTrigger asChild>
         <button type="button" className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 p-4 text-left transition-colors hover:bg-white/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary lg:grid-cols-[1.2fr_0.7fr_0.6fr_0.65fr_0.8fr_1.1fr_0.6fr_0.7fr_1.1fr_24px]">
           <span><span className="block font-mono text-sm font-bold text-white">{row.symbol.replace("USDT", "")}<span className="text-slate-500">/USDT</span></span><span className="mt-1 block font-mono text-xs text-slate-500">{formatPrice(row.price)}</span></span>
-          <span className={"text-xs font-bold " + (row.bias === "LONG" ? "text-emerald-300" : "text-rose-300")}>{row.bias}<span className="mt-1 block text-xs text-slate-500">{take ? "READY" : row.executionPlan.status.replaceAll("_", " ")}</span></span>
+          <span className={"text-xs font-bold " + (row.bias === "LONG" ? "text-emerald-300" : "text-rose-300")}>{row.bias}<span className="mt-1 block text-xs text-slate-500">{take ? "READY" : row.decision}</span></span>
           <span className="hidden font-mono text-sm text-slate-300 lg:block">{row.score}<span className="block font-sans text-xs text-slate-600">TA</span></span>
           <span className="font-mono text-base font-bold text-cyan-100">{row.ratingGrade}<span className="ml-1 text-xs text-slate-500">{row.ratingScore}</span></span>
           <span className={"col-start-1 w-fit rounded-full px-2 py-1 text-xs font-semibold lg:col-auto " + riskColor}>{row.riskBand}</span>
@@ -57,7 +56,6 @@ export function OpportunityRow({row, active, live, equity, onSelect, onTrade}: {
           <p className="max-w-3xl text-sm leading-6 text-slate-400">{row.riskReason} <span className="text-slate-500">{row.gateReason}</span></p>
           <span className="rounded-xl border border-cyan-300/15 bg-cyan-300/5 px-3 py-2 font-mono text-sm text-cyan-200">LEV {take && plan.recommendedLeverage ? plan.recommendedLeverage + "×" : "GATED"}</span>
         </div>
-        <div className="mb-4"><EntryInstructions plan={row.executionPlan} ready={false} reason={take ? "Qualified at scan time. Open the live chart to recheck the entry range before placing an order." : row.gateReason} compact/></div>
         <div className="grid gap-4 xl:grid-cols-3">
           <div><h3 className="mb-2 text-sm font-semibold text-white">Entry proof · {row.flexibility}</h3><div className="space-y-2">{row.entryChecks.map(check => <p key={check.id} title={check.detail} className="flex items-center justify-between gap-2 text-xs text-slate-400"><span>{check.label}</span><span className={check.status === "PASS" ? "text-emerald-300" : check.status === "FAIL" ? "text-rose-300" : "text-amber-200"}>{check.status === "PASS" ? <Check className="h-3.5 w-3.5" aria-label="Pass"/> : check.status}</span></p>)}</div></div>
           <div><h3 className="mb-2 text-sm font-semibold text-white">Five technical targets</h3><div className="space-y-2">{row.takeProfits.map(tp => <div key={tp.level} className="rounded-xl bg-white/[0.03] p-2.5"><p className="flex justify-between font-mono text-xs text-emerald-200"><span>TP{tp.level} · {tp.rewardR.toFixed(2)}R</span><span>{tp.available ? formatPrice(tp.price) : "UNCONFIRMED"}</span></p><p className="mt-1 text-xs text-slate-500">{tp.sources.join(" + ")} · {tp.confidence} · {tp.confluenceCount} sources</p></div>)}</div></div>

@@ -1,0 +1,308 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import Module, { createRequire } from "node:module";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
+const cache = new Map();
+
+function loadTs(relPath) {
+  const full = path.resolve(ROOT, relPath);
+  if (cache.has(full)) return cache.get(full).exports;
+  if (full.endsWith(".json")) {
+    const data = JSON.parse(readFileSync(full, "utf8"));
+    cache.set(full, { exports: data });
+    return data;
+  }
+  const mod = new Module(full);
+  cache.set(full, mod);
+  mod.require = (id) => {
+    if (id.startsWith("@/")) {
+      const target = id.slice(2);
+      for (const ext of ["", ".ts", ".tsx", ".json"]) {
+        try {
+          const p = path.resolve(ROOT, target + ext);
+          readFileSync(p);
+          return loadTs(target + ext);
+        } catch {
+          // try next extension
+        }
+      }
+    }
+    return require(id);
+  };
+  const code = ts.transpileModule(readFileSync(full, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, resolveJsonModule: true, esModuleInterop: true },
+  }).outputText;
+  mod._compile(code, full);
+  return mod.exports;
+}
+
+const bridge = loadTs("app/lib/ws2-scanner-bridge.ts");
+const pipeline = loadTs("app/server/ws2-scanner-pipeline.ts");
+const policy = loadTs("app/lib/telegram-policy.ts");
+const calibrated = loadTs("app/lib/ws2/calibrated.ts");
+
+const NOW = Date.UTC(2026, 11, 19, 6, 0, 0);
+
+function makeSignal(overrides = {}) {
+  return {
+    id: "DAY:STRICT:SOLUSDT:LONG:PULLBACK:" + NOW,
+    key: "DAY:STRICT:SOLUSDT:LONG:PULLBACK",
+    scope: "DAY:STRICT",
+    createdAt: NOW,
+    expiresAt: NOW + 15 * 60_000,
+    readAt: null,
+    withdrawnAt: null,
+    symbol: "SOLUSDT",
+    side: "LONG",
+    style: "DAY",
+    flexibility: "STRICT",
+    setupType: "PULLBACK",
+    regime: "TRENDING",
+    rating: 82,
+    grade: "A",
+    score: 79,
+    entryQuality: 81,
+    entryGrade: "A",
+    riskBand: "MEDIUM",
+    entry: 182.5,
+    stop: 176.2,
+    targets: [
+      { level: 1, price: 188.8, rewardR: 1.0, exitPct: 30, source: "swing", sources: ["swing"], available: true },
+      { level: 2, price: 192.0, rewardR: 1.51, exitPct: 25, source: "vwap", sources: ["vwap"], available: true },
+      { level: 3, price: 195.1, rewardR: 2.0, exitPct: 20, source: "fib", sources: ["fib"], available: true },
+      { level: 4, price: 201.4, rewardR: 3.0, exitPct: 15, source: "range", sources: ["range"], available: true },
+      { level: 5, price: 207.7, rewardR: 4.0, exitPct: 10, source: "macro", sources: ["macro"], available: true },
+    ],
+    rewardR: 3.0,
+    netRewardR: 2.86,
+    leverage: 7,
+    riskPct: 0.4,
+    riskAmount: 40,
+    quantity: 6.3,
+    margin: 164,
+    btcVerdict: "ALIGNED",
+    btcRelationship: "Positive correlation; BTC trend supports LONG",
+    btcExplanation: "BTC 1h and 4h aligned",
+    needsAcknowledgement: false,
+    proof: ["1h EMA20 pullback held", "4h uptrend aligned"],
+    ...overrides,
+  };
+}
+
+function makeWs2(overrides = {}) {
+  return {
+    version: "ws2-calibrated",
+    coin: "SOL",
+    symbol: "SOLUSDT",
+    at: NOW,
+    price: 182.5,
+    status: "ENTRY READY",
+    side: "LONG",
+    headline: "Entry ready: LONG SOL. Check the levels and the risk first.",
+    scores: {
+      bullishBias: 74,
+      bearishBias: 21,
+      longEntry: 78,
+      shortEntry: 24,
+      longSqueeze: 15,
+      shortSqueeze: 58,
+      exhaustion: 22,
+      reliability: 86,
+      opportunity: 71,
+    },
+    whales: { verdict: "Ranked whales net LONG with fresh opens", lines: ["2 ranked whales opened LONG"] },
+    institutions: { verdict: "Binance & OKX top traders lean LONG", lines: [] },
+    retail: { verdict: "Retail crowd mildly short (contrarian bullish)", lines: [] },
+    fundingRead: { verdict: "Neutral funding (+0.008%)", lines: [] },
+    oi: { read: "Coin-unit OI rising +4.2% with price" },
+    btc: { verdict: "BTC structure supportive" },
+    squeeze: { long: { stage: "LOW" }, short: { stage: "BUILDING" } },
+    calibration: {
+      lead: { rating: 8, avgNetR: 0.42, n: 120 },
+      leadPlain: "High historical expectancy in unseen data (+0.42R avg).",
+      lowRating: false,
+      weekday: null,
+      flags: [],
+      pair: null,
+    },
+    levels: { pullback: null, market: null },
+    components: [],
+    sizing: "Risk 0.5% of equity",
+    activate: [],
+    invalidate: [],
+    explain: [],
+    ...overrides,
+  };
+}
+
+test("telegram policy allows ws2:scanner:* in ENTRIES_ONLY mode", () => {
+  const decision = policy.telegramDecision("ws2:scanner:SOLUSDT:LONG:40000", {
+    mode: "ENTRIES_ONLY",
+    enteredCoins: [],
+  });
+  assert.equal(decision.send, true);
+});
+
+test("bridge formats WS2 agreement, scanner entry/stop/targets, and WS2 link", () => {
+  const sig = makeSignal();
+  const ws2 = makeWs2();
+  const event = bridge.buildWs2ScannerEvent(sig, ws2, "https://boma-scans.vercel.app", NOW);
+  const text = event.lines.join("\n");
+
+  assert.ok(event.key.startsWith("ws2:scanner:SOLUSDT:LONG:"));
+  assert.match(text, /WHALE SYSTEM 2 × BOMA SCANNER · SOL · LONG/);
+  assert.match(text, /WS2 VERDICT: AGREES · ENTRY READY/);
+  assert.match(text, /Calibrated rating: 8\/10/);
+  assert.match(text, /Entry: .*182.5/);
+  assert.match(text, /Stop: .*176.2/);
+  assert.match(text, /TP1: .*188.8/);
+  assert.match(text, /TP5: .*207.7/);
+  assert.match(text, /https:\/\/boma-scans\.vercel\.app\/whales-2\?coin=SOL/);
+  assert.match(text, /No order is placed. Signals only./);
+});
+
+test("bridge handles WS2 disagreement and low rating by still sending with clear warnings", () => {
+  const sig = makeSignal({ symbol: "WIFUSDT", side: "SHORT", entry: 1.42, stop: 1.49 });
+  const ws2 = makeWs2({
+    coin: "WIF",
+    symbol: "WIFUSDT",
+    status: "AWAITING PULLBACK",
+    side: "LONG",
+    calibration: {
+      lead: { rating: 2, avgNetR: -0.18, n: 45 },
+      leadPlain: "Weak historical expectancy.",
+      lowRating: true,
+      weekday: null,
+      flags: ["High crowd leverage"],
+      pair: null,
+    },
+  });
+  const assessment = bridge.assessWs2ForSignal(sig, ws2);
+  assert.equal(assessment.verdict, "DISAGREES");
+  assert.equal(assessment.agrees, false);
+  assert.equal(assessment.lowRating, true);
+
+  const event = bridge.buildWs2ScannerEvent(sig, ws2, "https://boma-scans.vercel.app", NOW);
+  const text = event.lines.join("\n");
+  assert.match(text, /DISAGREES · WS2 BIAS LONG/);
+  assert.match(text, /Calibrated rating: 2\/10 · LOW/);
+  assert.match(text, /CAUTIONS \(signal sent with analysis — nothing blocked\)/);
+  assert.match(text, /Whale System 2 disagrees with the scanner's SHORT/);
+});
+
+test("pipeline analyses with WS2 first, sends LONG and SHORT equally, and enforces 12h dedupe cooldown", async () => {
+  const records = new Map();
+  const delivered = [];
+  const ws2Order = [];
+
+  const longSig = makeSignal({ symbol: "SOLUSDT", side: "LONG" });
+  const shortSig = makeSignal({ symbol: "WIFUSDT", side: "SHORT", entry: 1.42, stop: 1.49 });
+
+  const makeDeps = (signals) => ({
+    scanSignals: async () => ({ universe: 60, scanned: 60, skippedForTime: 0, signals, errors: [] }),
+    analyseWithWs2: async (symbol) => {
+      ws2Order.push("ws2:" + symbol);
+      return symbol === "SOLUSDT"
+        ? makeWs2({ coin: "SOL", symbol: "SOLUSDT", side: "LONG", status: "ENTRY READY" })
+        : makeWs2({ coin: "WIF", symbol: "WIFUSDT", side: "SHORT", status: "ENTRY READY" });
+    },
+    saveWs2Readings: async () => undefined,
+    loadWs2Settings: async () => ({ watch: [], alerts: true, universe: 40, equity: 10000, riskPct: 0.5, leverage: 5, feePct: 0.055, slippagePct: 0.02 }),
+    loadTelegramConfig: async () => ({ chatId: "12345", enabled: true }),
+    deliver: async (_cfg, events) => {
+      ws2Order.push("deliver:" + events.map((e) => e.symbol).join(","));
+      delivered.push(...events);
+      return { sent: events.length, errors: [], filtered: 0 };
+    },
+    readRecord: async (k) => records.get(k) ?? null,
+    writeRecord: async (k, val) => { records.set(k, val); },
+  });
+
+  // First run: both LONG and SHORT are analysed by WS2 FIRST, then delivered
+  const run1 = await pipeline.runWs2ScannerPipeline({ origin: "https://boma-scans.vercel.app", now: NOW }, makeDeps([longSig, shortSig]));
+  assert.equal(run1.sent, 2);
+  assert.equal(run1.analysed.length, 2);
+  assert.deepEqual(ws2Order, ["ws2:SOLUSDT", "ws2:WIFUSDT", "deliver:SOLUSDT,WIFUSDT"]);
+
+  // Second run 1 hour later with same setups: both skipped by 12h cooldown, 0 sent
+  const run2 = await pipeline.runWs2ScannerPipeline(
+    { origin: "https://boma-scans.vercel.app", now: NOW + 3_600_000 },
+    makeDeps([longSig, shortSig]),
+  );
+  assert.equal(run2.sent, 0);
+  assert.equal(run2.skippedCooldown.length, 2);
+
+  // Opposite side on SOLUSDT (SHORT) within 12h is NOT blocked by LONG cooldown
+  const solShort = makeSignal({ symbol: "SOLUSDT", side: "SHORT", entry: 180, stop: 186 });
+  const run3 = await pipeline.runWs2ScannerPipeline(
+    { origin: "https://boma-scans.vercel.app", now: NOW + 2 * 3_600_000 },
+    makeDeps([solShort]),
+  );
+  assert.equal(run3.sent, 1);
+  assert.equal(run3.analysed[0].side, "SHORT");
+
+  // After 12h + 1ms, SOLUSDT LONG can alert again
+  const run4 = await pipeline.runWs2ScannerPipeline(
+    { origin: "https://boma-scans.vercel.app", now: NOW + 12 * 3_600_000 + 1 },
+    makeDeps([longSig]),
+  );
+  assert.equal(run4.sent, 1);
+});
+
+test("dryRun analyses with WS2 and produces Telegram message without sending or mutating state", async () => {
+  let deliverCalled = false;
+  let writeCalled = false;
+  const H = 3_600_000;
+  const series = (closes, stepMs) => closes.map((close, i) => {
+    const open = i ? closes[i - 1] : close;
+    return { time: NOW - (closes.length - i) * stepMs, open, high: Math.max(open, close) * 1.003, low: Math.min(open, close) * 0.997, close, volume: 2000 };
+  });
+  const h1 = series(Array.from({ length: 120 }, (_, i) => 170 + i * 0.1 + Math.sin(i / 4) * 0.4), H);
+  const m15 = series(Array.from({ length: 96 }, (_, i) => 180 + i * 0.025), H / 4);
+  const h4 = series(Array.from({ length: 120 }, (_, i) => 155 + i * 0.23), 4 * H);
+  const d1 = series(Array.from({ length: 90 }, (_, i) => 140 + i * 0.47), 24 * H);
+
+  const realWs2 = calibrated.runWs2Calibrated({
+    coin: "SOL",
+    symbol: "SOLUSDT",
+    at: NOW,
+    price: 182.5,
+    candles: { m15, h1, h4, d1 },
+    btc: null,
+    chart: { bias: "LONG", regime: "TRENDING", trendFrames: 3, planStatus: "READY", bos: "BULLISH", choch: "NONE", sweep: "NONE", btcCorrelation: 0.72, btcBeta: 1.3 },
+    oi: { series: Array.from({ length: 100 }, (_, i) => ({ t: NOW - (100 - i) * H, coins: 5_000_000 + i * 8_000 })) },
+    funding: { current: 0.0001, intervalHours: 8, history: Array.from({ length: 60 }, () => 0.0001), at: NOW - 600_000, other: [] },
+    taker: null,
+    bybitAccounts: { series: Array.from({ length: 120 }, (_, i) => ({ t: NOW - (120 - i) * H, longShare: 0.48 })) },
+    venues: { binanceTopPositions: 0.64, okxTopPositions: 0.61, binanceAccounts: 0.49, okxAccounts: 0.51 },
+    whales: null,
+    liquidations: null,
+    settings: { equity: 10000, riskPct: 0.5, leverage: 5, feePct: 0.055, slippagePct: 0.02 },
+  });
+
+  const res = await pipeline.runWs2ScannerPipeline(
+    { origin: "https://boma-scans.vercel.app", dryRun: true, now: NOW },
+    {
+      scanSignals: async () => ({ universe: 60, scanned: 60, skippedForTime: 0, signals: [makeSignal()], errors: [] }),
+      analyseWithWs2: async () => realWs2,
+      saveWs2Readings: async () => { writeCalled = true; },
+      loadWs2Settings: async () => ({ watch: [], alerts: true, universe: 40, equity: 10000, riskPct: 0.5, leverage: 5, feePct: 0.055, slippagePct: 0.02 }),
+      loadTelegramConfig: async () => ({ chatId: "12345", enabled: true }),
+      deliver: async () => { deliverCalled = true; return { sent: 1, errors: [], filtered: 0 }; },
+      readRecord: async () => null,
+      writeRecord: async () => { writeCalled = true; },
+    },
+  );
+
+  assert.equal(res.dryRun, true);
+  assert.equal(res.sent, 0);
+  assert.equal(deliverCalled, false);
+  assert.equal(writeCalled, false);
+  assert.equal(res.analysed.length, 1);
+  assert.ok(res.analysed[0].lines.length > 10);
+});

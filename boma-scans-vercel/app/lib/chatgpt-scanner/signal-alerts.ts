@@ -1,13 +1,12 @@
-import { INTERVAL_MS, STYLE_CONFIG, formatPrice, type ScannerRow, type TakeProfitLevel } from "@/app/before-telegram/_src/lib/market";
-import { isMediumRiskTake, type MediumRiskRecommendation } from "@/app/before-telegram/_src/lib/recommendations";
-import { restoreEntryExecutionPlan, type EntryExecutionPlan } from "@/app/before-telegram/_src/lib/entry-execution";
+import { melbourneStamp } from "@/app/lib/chatgpt-scanner/melbourne-time";
+import { INTERVAL_MS, STYLE_CONFIG, formatPrice, type ScannerRow, type TakeProfitLevel } from "@/app/lib/chatgpt-scanner/market";
+import { isMediumRiskTake, type MediumRiskRecommendation } from "@/app/lib/chatgpt-scanner/recommendations";
 
 export const SIGNAL_STORAGE_KEY = "boma-scans:signal-notifications:v1";
 export const SOUND_STORAGE_KEY = "boma-scans:signal-sound:v1";
 export const MAX_NOTIFICATIONS = 100;
 
 export type SignalSnapshot = {
-  executionPlan?: EntryExecutionPlan;
   id: string;
   key: string;
   scope: string;
@@ -68,8 +67,7 @@ export function snapshotSignal(pick: MediumRiskRecommendation): SignalSnapshot {
   return {
     id: key + ":" + row.analyzedAt, key, scope: signalScope(row),
     createdAt: row.analyzedAt,
-    expiresAt: Math.min(row.executionPlan.expiresAt, row.analyzedAt + Math.min(15 * 60_000, 2 * INTERVAL_MS[STYLE_CONFIG[row.style].interval])),
-    executionPlan: {...row.executionPlan, steps: [...row.executionPlan.steps]},
+    expiresAt: row.analyzedAt + Math.min(15 * 60_000, 2 * INTERVAL_MS[STYLE_CONFIG[row.style].interval]),
     readAt: null, withdrawnAt: null,
     symbol: row.symbol, side: row.bias, style: row.style, flexibility: row.flexibility,
     setupType: row.setupType, regime: row.regime, rating: row.ratingScore,
@@ -126,7 +124,7 @@ export function parseSignalLedger(raw: string | null): SignalLedger {
       const strings = [item.id, item.key, item.scope, item.grade, item.entryGrade, item.regime, item.setupType, item.btcVerdict, item.btcRelationship, item.btcExplanation];
       return numbers.every(value => typeof value === "number" && Number.isFinite(value)) &&
         strings.every(value => typeof value === "string" && value.length < 3000) &&
-        typeof item.symbol === "string" && /^[A-Z0-9]{1,24}USDT$/.test(item.symbol) &&
+        typeof item.symbol === "string" && /^[A-Z0-9]{2,24}USDT$/.test(item.symbol) &&
         ["LONG", "SHORT"].includes(item.side) && Object.hasOwn(STYLE_CONFIG, item.style) &&
         ["STRICT", "BALANCED", "FLEXIBLE"].includes(item.flexibility) &&
         ["LOW", "MEDIUM", "HIGH"].includes(item.riskBand) && item.entry > 0 && item.stop > 0 &&
@@ -135,7 +133,7 @@ export function parseSignalLedger(raw: string | null): SignalLedger {
         Array.isArray(item.targets) && item.targets.length === 5 && item.targets.every(target => target &&
           Number.isFinite(target.price) && target.price > 0 && Number.isFinite(target.rewardR) && Number.isFinite(target.exitPct) &&
           Number.isFinite(target.level) && typeof target.source === "string" && Array.isArray(target.sources) && target.sources.every(source => typeof source === "string"));
-    }).slice(0, MAX_NOTIFICATIONS).map((item: SignalSnapshot) => ({...item, executionPlan: restoreEntryExecutionPlan(item.executionPlan)}));
+    }).slice(0, MAX_NOTIFICATIONS);
     const scopes: SignalLedger["scopes"] = {};
     for (const [key, value] of Object.entries(parsed.scopes ?? {})) {
       const scope = value as {at: number; keys: string[]};
@@ -148,7 +146,7 @@ export function parseSignalLedger(raw: string | null): SignalLedger {
 }
 
 export function telegramSignalText(item: SignalSnapshot, historical = false, now = Date.now()) {
-  const stamp = new Date(item.createdAt).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+  const stamp = melbourneStamp(item.createdAt);
   const status = historical ? notificationStatus(item, now) : "QUALIFIED SCAN · RECHECK LIVE CHART";
   return [
     "📡 BOMA SCANS | TRADE SETUP",
@@ -158,11 +156,6 @@ export function telegramSignalText(item: SignalSnapshot, historical = false, now
     "🏅 Rating " + item.grade + " " + item.rating + "/100 · TA " + item.score + "/100 · Entry " + item.entryGrade + " " + item.entryQuality + "/100",
     "🛡️ Relative risk " + item.riskBand + " · " + item.setupType + " · " + item.regime,
     "", "📍 Entry: " + formatPrice(item.entry), "🛑 Stop loss: " + formatPrice(item.stop), "",
-    ...(item.executionPlan ? [
-      "🧭 HOW TO ENTER — recheck the live chart first",
-      ...item.executionPlan.steps.map((step, index) => ["1️⃣", "2️⃣", "3️⃣", "4️⃣"][index] + " " + step),
-      "🚫 " + item.executionPlan.cancelText, "",
-    ] : ["⚠️ Older alert: refresh the chart for current entry instructions."]),
     ...item.targets.map(target => "🎯 TP" + target.level + ": " + formatPrice(target.price) + " · " + target.rewardR.toFixed(2) + "R · close " + target.exitPct + "% · " + target.source),
     "", "⚖️ Suggested leverage: " + item.leverage + "× · account stop-risk " + item.riskPct.toFixed(2) + "%",
     "💵 Risk " + item.riskAmount.toFixed(2) + " USDT · quantity " + item.quantity + " · estimated isolated margin " + item.margin.toFixed(2) + " USDT",
@@ -170,7 +163,7 @@ export function telegramSignalText(item: SignalSnapshot, historical = false, now
     "₿ BTC: " + item.btcRelationship + " · " + item.btcVerdict,
     "✅ " + item.proof.join(" · "),
     item.needsAcknowledgement ? "⚠️ Reduced-size acknowledgement required for BTC caution or a quality override." : "",
-    "⏳ Snapshot expires " + new Date(item.expiresAt).toISOString().slice(11,19) + " UTC. Recheck current price, portfolio limits and the chart before entry.",
+    "⏳ Snapshot expires " + melbourneStamp(item.expiresAt) + ". Recheck current price, portfolio limits and the chart before entry.",
     historical ? "🗂️ Saved notification: these are the original levels, not a fresh entry approval." : "",
     "📄 Advisory signal. No exchange order has been placed. Ratings are not win probabilities.",
   ].filter((line,index,array) => line || (index > 0 && array[index-1])).join("\n");

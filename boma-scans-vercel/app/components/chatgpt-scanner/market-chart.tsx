@@ -9,8 +9,8 @@ import {
   TradingStyle,
   ema,
   formatPrice,
-  utcTime,
-} from "@/app/before-telegram/_src/lib/market";
+  melbourneChartTime,
+} from "@/app/lib/chatgpt-scanner/market";
 
 type MarketChartProps = {
   candles: Candle[];
@@ -27,7 +27,7 @@ type MarketChartProps = {
 
 const MIN_VISIBLE_CANDLES = 24;
 const DEFAULT_VISIBLE_CANDLES = 96;
-const MAX_VISIBLE_CANDLES = Number.MAX_SAFE_INTEGER;
+const MAX_VISIBLE_CANDLES = 720;
 
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, value));
@@ -164,13 +164,11 @@ export function MarketChart({
       ? analysis.immediateEntry.stop
       : analysis.stop;
     const scalpLevels =
-      !marketEntryMode && analysis.decision !== "NO TRADE"
+      !marketEntryMode && style === "SCALP" && analysis.decision !== "NO TRADE"
         ? [
             analysis.scalpPlan.entryLow,
             analysis.scalpPlan.entryHigh,
             analysis.scalpPlan.trigger,
-            analysis.executionPlan.entryLow,
-            analysis.executionPlan.entryHigh,
           ]
         : [];
     const levels =
@@ -245,7 +243,7 @@ export function MarketChart({
       supportTrendLast: supportTrend.values[supportTrend.values.length - 1],
       resistanceTrendLast: resistanceTrend.values[resistanceTrend.values.length - 1],
     };
-  }, [analysis, candles, dimensions, endOffset, entryMode, visibleCount]);
+  }, [analysis, candles, dimensions, endOffset, entryMode, style, visibleCount]);
 
   const hover =
     hoverIndex === null ? model.visible[model.visible.length - 1] : model.visible[hoverIndex];
@@ -377,7 +375,7 @@ export function MarketChart({
   }
 
   const zones = [
-    entryMode !== "MARKET" && analysis.decision !== "NO TRADE"
+    entryMode !== "MARKET" && analysis.decision !== "NO TRADE" && !analysis.confirmationPath.includes("CONFIRMATION") && !analysis.confirmationPath.includes("CONTINUATION")
       ? {
           side: analysis.bias,
           low: analysis.scalpPlan.entryLow,
@@ -433,14 +431,18 @@ export function MarketChart({
             value: analysis.immediateEntry.stop,
             color: "#ff6875",
           },
-          { label: analysis.bias === "LONG" ? "MAX BUY" : "MIN SELL", value: analysis.bias === "LONG" ? analysis.executionPlan.entryHigh : analysis.executionPlan.entryLow, color: "#fb923c" },
         ]
       : analysis.decision === "NO TRADE"
       ? []
+      : style === "SCALP" && analysis.confirmationPath === "PLANNED TRIGGER"
+        ? [
+            ...targetLevels,
+            { label: "TRIGGER", value: analysis.scalpPlan.trigger, color: "#f5c451" },
+            { label: "STOP", value: analysis.stop, color: "#ff6875" },
+          ]
         : [
             ...targetLevels,
-            { label: preferredEntryReady ? "ENTRY" : "IF CONFIRMED", value: analysis.entry, color: "#f5c451" },
-            { label: analysis.bias === "LONG" ? "MAX BUY" : "MIN SELL", value: analysis.bias === "LONG" ? analysis.executionPlan.entryHigh : analysis.executionPlan.entryLow, color: "#fb923c" },
+            { label: "ENTRY", value: analysis.entry, color: "#f5c451" },
             { label: "STOP", value: analysis.stop, color: "#ff6875" },
           ];
 
@@ -513,7 +515,7 @@ export function MarketChart({
           ALL
         </button>
         <span className="hidden border-l border-border px-2 font-mono text-xs text-slate-500 sm:block">
-          {model.visible.length} bars · {model.clampedOffset ? "HISTORY" : "LATEST LOADED"}
+          {model.visible.length} bars · {model.clampedOffset ? "HISTORY" : "LIVE"}
         </span>
       </div>
 
@@ -636,7 +638,7 @@ export function MarketChart({
                   textAnchor={index === 0 ? "start" : index === 6 ? "end" : "middle"}
                   fontFamily="monospace"
                 >
-                  {utcTime(model.visible[candleIndex].time)}
+                  {melbourneChartTime(model.visible[candleIndex].time)}
                 </text>
               ) : null}
             </g>

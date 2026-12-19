@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { ScannerRow } from "@/app/before-telegram/_src/lib/market";
-import { getMediumRiskShortlist } from "@/app/before-telegram/_src/lib/recommendations";
-import { emptySignalLedger, parseSignalLedger, playSetupChime, reconcileSignals, SIGNAL_STORAGE_KEY, SOUND_STORAGE_KEY, signalScope, type SignalLedger } from "@/app/before-telegram/_src/lib/signal-alerts";
+import type { ScannerRow } from "@/app/lib/chatgpt-scanner/market";
+import { getMediumRiskShortlist } from "@/app/lib/chatgpt-scanner/recommendations";
+import { emptySignalLedger, parseSignalLedger, playSetupChime, reconcileSignals, SIGNAL_STORAGE_KEY, SOUND_STORAGE_KEY, signalScope, type SignalLedger } from "@/app/lib/chatgpt-scanner/signal-alerts";
 
 export function useSignalAlerts({rows, equity, live, scanAt, scope, now, onOpen}: {
   rows: ScannerRow[]; equity: number; live: boolean; scanAt: number | null;
