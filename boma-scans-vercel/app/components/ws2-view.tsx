@@ -26,12 +26,12 @@ function Group({ icon, title, verdict, lines }: { icon: string; title: string; v
 function LevelsCard({ title, lv, side, note, rating }: { title: string; lv: Levels; side: string; note: string; rating?: number | null }) {
   return <div className="rounded-xl border border-white/[0.08] bg-slate-950/60 p-3 text-xs leading-5">
     <p className="text-sm font-bold text-white">{title}</p><p className="text-slate-400">{note}</p>
-    <p className="mt-1 text-fuchsia-100">🎓 Calibrated rating: {rating ? rating + "/10" : "missing"}</p>
     <p className="mt-2 font-mono text-slate-100">👉 Entry {fmt(lv.entryLow)} – {fmt(lv.entryHigh)}</p>
-    <p className="font-mono text-rose-200">❌ Stop {fmt(lv.stop)} ({lv.stopAtr} ATR, {(Math.abs(lv.entry - lv.stop) / lv.entry * 100).toFixed(2)}%)</p>
-    {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-emerald-200">🎯 TP{i + 1} {fmt(t.price)} · {t.r}R <span className="font-sans text-[10px] text-slate-500">{t.source}{t.exitPct !== undefined ? " | close " + t.exitPct.toFixed(1) + "%" : ""}</span></p>)}
+    <p className="font-mono text-rose-300">❌ Stop {fmt(lv.stop)} ({lv.stopAtr} ATR, {(Math.abs(lv.entry - lv.stop) / lv.entry * 100).toFixed(2)}%)</p>
+    {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-fuchsia-200">🎯 TP{i + 1} {fmt(t.price)} · {t.r}R <span className="font-sans text-[10px] text-slate-500">{t.source}{t.exitPct !== undefined ? " | close " + t.exitPct.toFixed(1) + "%" : ""}</span></p>)}
     <p className="mt-1 text-slate-300">⚖️ Weighted reward {lv.weightedR}R across the available targets. This is a planned scenario, not an expected return.</p>
-    <p className="mt-2 text-slate-300">💰 If it activates ({side}): risk {usd(lv.size.riskUsd)} → quantity {lv.size.qty.toFixed(3)} · notional {usd(lv.size.notional)} · margin {usd(lv.size.margin)} · est. liquidation {fmt(lv.size.estLiquidation)} {lv.size.liquidationSafe ? "(safely beyond the stop)" : "⚠️ too close to the stop: lower the leverage"}</p>
+    <p className="mt-2 text-amber-100">💰 If it activates ({side}): risk {usd(lv.size.riskUsd)} → quantity {lv.size.qty.toFixed(3)} · notional {usd(lv.size.notional)} · margin {usd(lv.size.margin)} · est. liquidation {fmt(lv.size.estLiquidation)} {lv.size.liquidationSafe ? "(safely beyond the stop)" : "⚠️ too close to the stop: lower the leverage"}</p>
+    <p className="mt-1 text-cyan-100">🎓 Calibrated rating: {rating ? rating + "/10" : "missing"}</p>
   </div>;
 }
 
@@ -40,7 +40,7 @@ function ResultView({ r }: { r: Ws2Result }) {
   return <div className="space-y-3">
     <div className={"rounded-2xl border-2 p-4 " + statusTone(r.status)}>
       <p className="text-xs font-bold uppercase tracking-widest opacity-80">{r.coin} · {r.symbol} · {r.price ? fmt(r.price) : "no price"} · {melbourne(r.at)}</p>
-      <p className="mt-1 text-2xl font-black">{r.status}{r.side ? " · bias " + r.side : ""}</p>
+      <p className="mt-1 text-2xl font-black">{r.status}{r.side ? <span className={r.side === "LONG" ? " text-emerald-300" : " text-rose-300"}> · bias {r.side}</span> : ""}</p>
       <p className="mt-1 text-base font-semibold leading-6">✅ What to do: {r.headline}</p>
       <p className="mt-2 text-sm leading-6">💰 Position size: {r.sizing}</p>
     </div>

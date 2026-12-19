@@ -2,19 +2,17 @@ import { fmt, type Levels, type Side } from "@/app/lib/ws2/engine";
 import type { Ws2Rated } from "@/app/lib/ws2/rating";
 import { DEFAULT_RATING_FILTER, calibratedRatingOf, planRatingLabel, type RatingFilter } from "@/app/lib/ws2/rating-filter";
 
-const money = (value: number) => "$" + value.toFixed(2);
+const usd = (value: number) => "$" + (value >= 1000 ? Math.round(value).toLocaleString("en-AU") : value.toFixed(2));
 
 function planBlock(reading: Ws2Rated, side: Side, kind: "pullback" | "market", plan: Levels | null | undefined, filter: RatingFilter): string[] {
   const heading = kind === "pullback"
-    ? "📍 PULLBACK ENTRY"
-    : reading.status === "ENTRY READY"
-      ? "📍 MARKET ENTRY"
-      : "📍 MARKET ENTRY · " + reading.status;
+    ? "📍 PULLBACK ENTRY (" + side + ")"
+    : (reading.status === "ENTRY READY" ? "📍 MARKET ENTRY NOW (" : "📍 MARKET ENTRY · " + reading.status + " (") + side + ")";
   const lines = [
-    heading + " (" + side + ")",
+    heading,
     kind === "pullback"
-      ? "Wait for price to enter this zone. Cancel if the stop trades first."
-      : "Recalculated from the current price, with its own stop and targets. Follow the analysis verdict; levels alone do not authorise entry.",
+      ? "Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."
+      : "Recalculated from the current price with its own stop and targets. Only for ENTRY READY.",
   ];
   if (kind === "market" && reading.status !== "ENTRY READY") {
     lines.push("⏸ Inactive plan · " + reading.status + " · not an instruction to enter.");
@@ -25,18 +23,16 @@ function planBlock(reading: Ws2Rated, side: Side, kind: "pullback" | "market", p
     lines.push(planRatingLabel(kind, rating, filter));
     return lines;
   }
-  lines.push("👉 Entry: " + fmt(plan.entry));
-  lines.push("• Zone: " + fmt(plan.entryLow) + " – " + fmt(plan.entryHigh));
-  lines.push("❌ Stop: " + fmt(plan.stop) + " (" + (Math.abs(plan.entry - plan.stop) / plan.entry * 100).toFixed(2) + "%)");
+  lines.push("👉 Entry " + fmt(plan.entryLow) + " – " + fmt(plan.entryHigh));
+  lines.push("❌ Stop " + fmt(plan.stop) + " (" + plan.stopAtr + " ATR, " + (Math.abs(plan.entry - plan.stop) / plan.entry * 100).toFixed(2) + "%)");
   if (!plan.targets.length) lines.push("No supported profit ladder for this plan. Wait; no profit targets are invented.");
   for (const [i, target] of plan.targets.entries()) {
-    lines.push("🎯 TP" + (i + 1) + ": " + fmt(target.price) + " · " + target.r.toFixed(2) + "R · " + target.source +
-      (target.exitPct === undefined ? "" : " · close " + target.exitPct.toFixed(1) + "%"));
+    lines.push("🎯 TP" + (i + 1) + " " + fmt(target.price) + " · " + target.r + "R · " + target.source +
+      (target.exitPct === undefined ? "" : " | close " + target.exitPct.toFixed(1) + "%"));
   }
-  lines.push("⚖️ Planned weighted reward: " + plan.weightedR.toFixed(2) + "R. A scenario, not an expected return or guarantee.");
+  lines.push("⚖️ Weighted reward " + plan.weightedR + "R across the available targets. This is a planned scenario, not an expected return.");
   const size = plan.size;
-  lines.push("💰 Position size: risk " + money(size.riskUsd) + " · quantity " + size.qty.toFixed(3) + " · notional " + money(size.notional) + " · margin " + money(size.margin));
-  lines.push("Estimated liquidation: " + fmt(size.estLiquidation) + (size.liquidationSafe ? "" : " · WARNING: too close to stop; lower leverage."));
+  lines.push("💰 If it activates (" + side + "): risk " + usd(size.riskUsd) + " → quantity " + size.qty.toFixed(3) + " · notional " + usd(size.notional) + " · margin " + usd(size.margin) + " · est. liquidation " + fmt(size.estLiquidation) + " " + (size.liquidationSafe ? "(safely beyond the stop)" : "⚠️ too close to the stop: lower the leverage"));
   lines.push(planRatingLabel(kind, rating, filter));
   return lines;
 }
@@ -44,13 +40,9 @@ function planBlock(reading: Ws2Rated, side: Side, kind: "pullback" | "market", p
 export function ws2EntryPlanLines(reading: Ws2Rated, side: Side | null = reading.side, filter: RatingFilter = DEFAULT_RATING_FILTER): string[] {
   if (!side) return ["No directional entry plan is available."];
   const plans = reading.plans?.[side];
-  const pullback = planBlock(reading, side, "pullback", plans?.pullback, filter);
-  const market = planBlock(reading, side, "market", plans?.market, filter);
-  const hasTargets = Boolean(plans?.pullback?.targets.length || plans?.market?.targets.length);
   return [
-    ...pullback,
+    ...planBlock(reading, side, "pullback", plans?.pullback, filter),
     "",
-    ...market,
-    ...(hasTargets ? ["", "⚙️ Management: take half at 1.5R and move the stop to entry; close the rest at 2R."] : []),
+    ...planBlock(reading, side, "market", plans?.market, filter),
   ];
 }

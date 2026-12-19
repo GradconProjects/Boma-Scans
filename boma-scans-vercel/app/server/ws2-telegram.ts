@@ -36,10 +36,9 @@ export async function sendWs2Analyses(
       key: `ws2:analysis:${source}:${result.symbol}:${result.at}`,
       symbol: result.symbol,
       lines: [
-        "Whale analysis report (" + source + ") — " + result.symbol + ": " + result.status,
-        "",
         ...deps.ws2RatedLines(result, filter),
         "",
+        "Whale analysis report (" + source + ") — " + result.symbol + ": " + result.status,
         "🔗 Open in app: " + origin.replace(/\/$/, "") + "/whales-2?coin=" + encodeURIComponent(result.coin),
       ],
     }));

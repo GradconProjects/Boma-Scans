@@ -67,7 +67,8 @@ function reading(overrides = {}) {
     btc: { verdict: "BTC mixed" },
     squeeze: { long: { stage: "LOW" }, short: { stage: "LOW" } },
     missing: ["Whale positions (no history)"],
-    sizing: "NOT AUTHORISED",
+    scoreNote: "CALIBRATED on test readings. Use this system to avoid bad trades.",
+    sizing: "NOT AUTHORISED. No position size is approved until the status is ENTRY READY.",
     activate: ["Wait for the zone"],
     invalidate: ["Stop trades first"],
     explain: [],
@@ -172,8 +173,8 @@ test("default 7/10 delivery keeps a report when one plan meets the minimum and s
   assert.match(text, /📍 MARKET ENTRY/);
   assert.match(text, /Calibrated rating \(pullback\): 8\/10 · meets minimum 7\/10/);
   assert.match(text, /Calibrated rating \(market\): 5\/10 · below minimum 7\/10 · not treated as passing/);
-  assert.match(text, /🚩 CAUTIONS \/ MISSING DATA/);
-  assert.match(text, /Missing data: Whale positions/);
+  assert.match(text, /🚩 FLAGS · INFORMATION ONLY, NOTHING IS BLOCKED/);
+  assert.match(text, /Whale positions/);
 });
 
 test("All ratings sends unrated completed analyses again", async () => {
@@ -196,12 +197,12 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   const lines = plans.ws2EntryPlanLines(reading(), "LONG", { rating: 7, plan: "either" });
   const text = lines.join("\n");
   assert.match(text, /📍 PULLBACK ENTRY \(LONG\)/);
-  assert.match(text, /👉 Entry: /);
-  assert.match(text, /❌ Stop: /);
-  assert.match(text, /🎯 TP1: /);
-  assert.match(text, /🎯 TP2: /);
-  assert.match(text, /💰 Position size: risk \$40.00/);
-  assert.match(text, /⚙️ Management: take half at 1.5R/);
+  assert.match(text, /👉 Entry /);
+  assert.match(text, /❌ Stop /);
+  assert.match(text, /🎯 TP1 /);
+  assert.match(text, /🎯 TP2 /);
+  assert.match(text, /💰 If it activates \(LONG\): risk \$40.00/);
+  assert.match(text, /1.5R/);
   assert.match(text, /below minimum 7\/10/);
   const missing = plans.ws2EntryPlanLines(reading({
     calibration: { ...reading().calibration, ratings: { LONG: { pullback: null, market: { rating: 9 } }, SHORT: { pullback: null, market: null } } },
@@ -209,8 +210,15 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.match(missing, /Calibrated rating \(pullback\): missing/);
   assert.doesNotMatch(missing, /Model rating/);
   const full = report.formatWs2TelegramReport(reading(), "manual", { rating: 7, plan: "either" }).join("\n");
-  assert.match(full, /🟢 LONG · AWAITING PULLBACK/);
-  assert.match(full, /✅ WHAT TO DO/);
-  assert.match(full, /🎓 CALIBRATED RATING/);
+  assert.match(full, /AWAITING PULLBACK · bias LONG/);
+  assert.match(full, /✅ What to do:/);
+  assert.match(full, /🎓 CALIBRATED RATING AND TRACK RECORD/);
+  assert.match(full, /📊 INDEPENDENT SCORES \(0–100 EACH\)/);
+  assert.match(full, /🟩 Bullish directional bias/);
+  assert.match(full, /🟪 Data reliability/);
+  assert.match(full, /👉 Entry /);
+  assert.match(full, /❌ Stop /);
+  assert.match(full, /🎯 TP1 /);
+  assert.match(full, /💰 If it activates/);
   assert.ok(calibrated.ws2RatedLines(reading()).join("\n").includes("WHALE SYSTEM 2"));
 });
