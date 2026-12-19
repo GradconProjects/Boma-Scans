@@ -20,41 +20,59 @@ export function formatWs2TelegramReport(r: Ws2Rated, _source?: "manual" | "autom
   const s = r.scores;
   const lead = r.calibration.lead;
   const lines: string[] = [
-    r.coin + " · " + r.symbol + " · " + (r.price ? fmt(r.price) : "no price") + " · " + melbourne(r.at),
-    r.status + (r.side ? " · bias " + r.side : ""),
-    "✅ What to do: " + r.headline,
+    "🐋² WHALE SYSTEM 2",
+    r.coin + " · " + r.symbol,
+    "💹 Price: " + (r.price ? fmt(r.price) : "no price"),
+    "🕒 " + melbourne(r.at),
+    "", "🧭 ANALYSIS VERDICT", "",
+    (r.status === "ENTRY READY" ? "✅ " : "⏸ ") + r.status + (r.side ? " · bias " + r.side : ""),
+    "",
+    "📝 What to do: " + r.headline,
+    "",
     "💰 Position size: " + r.sizing,
     "",
     "🎓 CALIBRATED RATING AND TRACK RECORD",
   ];
   if (lead && r.side) {
     lines.push(
-      lead.rating + "/10  " + ratingPips(lead.rating),
-      "Finished in profit " + Math.round(lead.won * 100) + "% of the time · average " + signedR(lead.avgNetR) + " after fees · " + lead.n.toLocaleString("en-AU") + " unseen setups",
+      "⭐ " + lead.rating + "/10",
+      ratingPips(lead.rating),
+      "",
+      "📚 Historical win rate: " + Math.round(lead.won * 100) + "%",
+      "📈 Average after fees: " + signedR(lead.avgNetR),
+      "🔎 Sample: " + lead.n.toLocaleString("en-AU") + " unseen setups",
+      "",
       r.calibration.leadPlain,
     );
   } else {
     lines.push(r.calibration.leadPlain);
   }
   if (r.calibration.flags.length) {
-    lines.push("🚩 FLAGS · INFORMATION ONLY, NOTHING IS BLOCKED", ...r.calibration.flags.map(flag => flag.startsWith("🚩") ? flag : "🚩 " + flag));
+    lines.push("", "🚩 FLAGS · INFORMATION ONLY, NOTHING IS BLOCKED", ...r.calibration.flags.map(flag => flag.startsWith("🚩") ? flag : "🚩 " + flag));
   }
   lines.push(
     "",
     ...ws2EntryPlanLines(r, r.side, filter),
     "",
+    "━━━━━━━━━━━━━━━━",
     "📊 INDEPENDENT SCORES (0–100 EACH)",
+    "",
     r.scoreNote,
+    "",
     scoreLine("🟩", "Bullish directional bias", s.bullishBias),
     scoreLine("🟥", "Bearish directional bias", s.bearishBias),
     scoreLine("🟦", "Risk-adjusted opportunity", s.opportunity),
+    "",
     scoreLine("🟩", "LONG entry quality", s.longEntry),
     scoreLine("🟥", "SHORT entry quality", s.shortEntry),
     scoreLine("🟨", "Market exhaustion risk", s.exhaustion),
+    "",
     scoreLine("🟥", "Long-squeeze potential", s.longSqueeze),
     scoreLine("🟩", "Short-squeeze potential", s.shortSqueeze),
     scoreLine("🟪", "Data reliability", s.reliability),
+    "",
     "Bullish and bearish do not add up to 100. Both can be low at once, and then the answer is no trade.",
   );
   return lines;
 }
+

@@ -272,6 +272,7 @@ export function renderTelegramHtml(lines: string[]) {
   const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   // Monospace the price part of a line (before the spaced figures), never percentages.
   const mono = (text: string) => { const [head, ...rest] = text.split("   "); return head.replace(/(?<![\w.])(\d+\.\d+|\d{2,})(?![\w.%])/g, "<code>$1</code>") + (rest.length ? "   " + rest.join("   ") : ""); };
+  const blockHeading = /^(?:🐋² |🧭 ANALYSIS VERDICT|🎓 CALIBRATED|🚩 FLAGS|📍 PULLBACK ENTRY|📍 MARKET ENTRY|🎯 TAKE-PROFIT LADDER|💼 POSITION SIZE|⚠️ LEVERAGE WARNING|📊 INDEPENDENT SCORES)/u;
   const spaced: string[] = [];
   const isGroupStart = (line: string) => /^(📍 |👉 Entry|🎯 Target 1:|🎯 TARGETS|❌ StopLoss|❌ Stop:|🧭 |🔗 |✅ |⏳ |⛔ |⏸ |📄 |🗂️|➡️|🏁|🧠 |🐋 |🟢 IN TRADE|👀 MONITORED|📋 FORMING|🎓 |⚙️ |🚩 |💰 |📊 |🏦 |👥 |💸 |📈 |🔥 |₿ |⌛)/u.test(line);
   lines.forEach((line, index) => {
@@ -283,8 +284,8 @@ export function renderTelegramHtml(lines: string[]) {
   });
   return spaced.map((line, index) => {
     const safe = escape(line.slice(0, 2600));
-    if (index === 0 || /^(📍 Coin|📍 PULLBACK ENTRY|📍 MARKET ENTRY|📍 ENTRY|🟢 LONG|🔴 SHORT|🟢 IN TRADE|✅ READY TO ENTER|👀 MONITORED|📋 FORMING|🧠 HELD BY REVIEW|✅ ENTER NOW|⛔ STAND DOWN|🐋² |🎓 CALIBRATED|⚙️ |🚩 |📊 SCORES|✅ WHAT TO DO|🎯 TARGETS|🧭 MANAGEMENT)/u.test(line)) return "<b>" + (/^(✅ ENTER NOW|⛔ STAND DOWN)/u.test(line) ? mono(safe) : safe) + "</b>";
-    if (/^(📍 Price|👉 Entry|🎯 Trigger|🎯 Target \d|🎯 TP\d|❌ StopLoss|❌ Stop:|🧭 Enter|🛑 Stop|• |⏳ WAIT|⏸ WAIT|🏛 |📐 |💰 )/u.test(line)) return mono(safe);
+    if (index === 0 || blockHeading.test(line) || /^(📍 Coin|📍 PULLBACK ENTRY|📍 MARKET ENTRY|📍 ENTRY|🟢 LONG|🔴 SHORT|🟢 IN TRADE|✅ READY TO ENTER|👀 MONITORED|📋 FORMING|🧠 HELD BY REVIEW|✅ ENTER NOW|⛔ STAND DOWN|🐋² |🎓 CALIBRATED|⚙️ |🚩 |📊 SCORES|✅ WHAT TO DO|🎯 TARGETS|🧭 MANAGEMENT)/u.test(line)) return "<b>" + (/^(✅ ENTER NOW|⛔ STAND DOWN)/u.test(line) ? mono(safe) : safe) + "</b>";
+    if (/^(💹 Price|❌ Stop |💳 Notional|📦 Quantity|🧯 Estimated liquidation|📍 Price|👉 Entry|🎯 Trigger|🎯 Target \d|🎯 TP\d|❌ StopLoss|❌ Stop:|🧭 Enter|🛑 Stop|• |⏳ WAIT|⏸ WAIT|🏛 |📐 |💰 )/u.test(line)) return mono(safe);
     if (/^🔗 /u.test(line)) return "<i>" + safe + "</i>";
     return safe;
   }).join("\n");
@@ -338,3 +339,4 @@ export function playSetupChime(context: AudioContext, volume: number) {
   });
   return true;
 }
+
