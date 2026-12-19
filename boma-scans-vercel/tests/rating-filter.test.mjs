@@ -218,7 +218,7 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.doesNotMatch(missing, /Model rating/);
   const full = report.formatWs2TelegramReport(reading(), "manual", { rating: 7, plan: "either" }).join("\n");
   assert.match(full, /AWAITING PULLBACK · bias LONG/);
-  assert.match(full, /✅ What to do:/);
+  assert.match(full, /📝 What to do:/);
   assert.match(full, /🎓 CALIBRATED RATING AND TRACK RECORD/);
   assert.match(full, /📊 INDEPENDENT SCORES \(0–100 EACH\)/);
   assert.match(full, /🟩 Bullish directional bias/);
@@ -255,4 +255,19 @@ test("the same scanner pair is not resent during the 12 hour cooldown", async ()
   assert.equal(first.sent, 1);
   assert.equal(second.sent, 0);
   assert.equal(events.length, 1);
+});
+
+
+
+test("Telegram HTML separates entry cards and keeps price and sizing values readable", () => {
+  const { renderTelegramHtml } = loadTs("app/lib/signal-alerts.ts");
+  const html = renderTelegramHtml(report.formatWs2TelegramReport(reading(), "manual", { rating: 7, plan: "either" }));
+  assert.match(html, /<b>📍 PULLBACK ENTRY \(LONG\)<\/b>/);
+  assert.match(html, /<b>📍 MARKET ENTRY/);
+  assert.match(html, /<b>💼 POSITION SIZE/);
+  assert.match(html, /<b>🎯 TAKE-PROFIT LADDER<\/b>/);
+  assert.match(html, /<code>107\.500<\/code>/);
+  assert.match(html, /📦 Quantity: <code>8\.000<\/code>/);
+  assert.ok(html.includes("\n\n"));
+  assert.ok(html.indexOf("PULLBACK ENTRY") < html.indexOf("MARKET ENTRY"));
 });
