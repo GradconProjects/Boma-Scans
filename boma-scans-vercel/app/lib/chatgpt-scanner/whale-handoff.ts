@@ -30,7 +30,7 @@ export async function submitScannerPairs(candidates: WhaleCandidate[], post: typ
   try {
     const enqueue = await post("/api/ws2/scanner", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "enqueue", candidates: unique }),
+      body: JSON.stringify({ action: "enqueue", signalsOnly: true, candidates: unique }),
     });
     const queued = await readResult(enqueue);
     if (!enqueue.ok) {

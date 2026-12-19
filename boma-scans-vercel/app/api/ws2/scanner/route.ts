@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerUser } from "@/app/server/owner-auth";
-import { drainScannerWhaleQueue, enqueueScannerPairs, parseScannerWhaleCandidates, processScannerWhaleQueue, readScannerSignalSet, readScannerWhaleQueue, recentScannerSignalSet, intersectScannerSignals } from "@/app/server/scanner-whale-handoff";
-import { refreshServerScannerSignals } from "@/app/server/ws2-scanner-pipeline";
+import { drainScannerWhaleQueue, enqueueScannerPairs, parseScannerWhaleCandidates, processScannerWhaleQueue, readScannerWhaleQueue } from "@/app/server/scanner-whale-handoff";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -24,21 +23,15 @@ export async function POST(request: NextRequest) {
   if (!originAllowed(request)) return reply({ error: "Origin rejected." }, 403);
   const raw = await request.text();
   if (raw.length > 65_536) return reply({ error: "Request too large." }, 413);
-  let body: { action?: string; candidates?: unknown } = {};
+  let body: { action?: string; candidates?: unknown; signalsOnly?: unknown } = {};
   try { body = raw ? JSON.parse(raw) : {}; } catch { return reply({ error: "Invalid request." }, 400); }
   const action = body.action ?? (body.candidates ? "enqueue" : "process");
   try {
     if (action === "process") return reply(await drainScannerWhaleQueue(request.nextUrl.origin));
-    const posted = parseScannerWhaleCandidates(body?.candidates);
-    if (!posted) return reply({ error: "Supply the scanned pairs and directions." }, 400);
-    let signalSet = recentScannerSignalSet(await readScannerSignalSet());
-    if (!signalSet) {
-      const refreshed = await refreshServerScannerSignals();
-      signalSet = { at: refreshed.at, signals: refreshed.signals };
-    }
-    const candidates = intersectScannerSignals(posted, signalSet.signals);
-    if (candidates.length) await enqueueScannerPairs(candidates, request.nextUrl.origin, { source: "browser" });
-    else await enqueueScannerPairs([], request.nextUrl.origin, { source: "browser" });
+    if (body.signalsOnly !== true) return reply({ error: "Old scanner pages cannot queue pairs. Reload the app so only scanner signals are handed off.", sent: 0, pending: 0, analysed: [], requested: [] }, 409);
+    const candidates = parseScannerWhaleCandidates(body?.candidates);
+    if (!candidates) return reply({ error: "Supply the scanner signals and directions." }, 400);
+    await enqueueScannerPairs(candidates, request.nextUrl.origin, { source: "browser" });
     return reply(await processScannerWhaleQueue(request.nextUrl.origin));
   } catch { return reply({ error: "Whale hand-off failed. No Telegram delivery was confirmed." }, 502); }
 }
