@@ -20,7 +20,7 @@ async function closed(symbol: string, interval: string, ms: number, limit: numbe
   try { const all = await bars(symbol, interval, limit) as Candle[]; return all.filter(c => c.time + ms <= now); } catch { return []; }
 }
 export type Ws2Settings = { watch: string[]; alerts: boolean; /** How many of the most-traded Bybit pairs the automatic scan rotates through (0 = watchlist only). */ universe: number; equity: number; riskPct: number; leverage: number; feePct: number; slippagePct: number; ratingFilter: RatingChoice; ratingPlan: RatingPlan; limitTelegramByRating: boolean };
-export const WS2_DEFAULTS: Ws2Settings = { watch: ["BTC", "ETH", "SOL"], alerts: true, universe: 40, equity: 10_000, riskPct: 0.5, leverage: 5, feePct: 0.055, slippagePct: 0.02, ratingFilter: DEFAULT_RATING_FILTER.rating, ratingPlan: DEFAULT_RATING_FILTER.plan, limitTelegramByRating: true };
+export const WS2_DEFAULTS: Ws2Settings = { watch: ["BTC", "ETH", "SOL"], alerts: true, universe: 40, equity: 10_000, riskPct: 0.5, leverage: 5, feePct: 0.055, slippagePct: 0.02, ratingFilter: DEFAULT_RATING_FILTER.rating, ratingPlan: DEFAULT_RATING_FILTER.plan, limitTelegramByRating: false };
 
 /** Collects everything Whale System 2 needs for one Bybit pair. Read-only: borrows from the scanner and the whale tracker without changing them. */
 export async function gatherWs2(symbol: string, settings: Ws2Settings, now = Date.now()): Promise<Ws2Input> {

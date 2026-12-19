@@ -1,7 +1,8 @@
 import type { ScannerRow } from "@/app/lib/chatgpt-scanner/market";
 import { scannerSignalCandidates } from "@/app/lib/chatgpt-scanner/recommendations";
 export type WhaleCandidate = { symbol: string; side: "LONG" | "SHORT" };
-export type WhaleHandoffResult = { analysed: number; approved: number; excluded: number; sent: number; pending: number; errors: string[] };
+export type WhaleHandoffResult = { analysed: number; approved: number; excluded: number; sent: number; pending: number; errors: string[]; holds: string[] };
+export type WhaleButtonResult = { symbol: string; side: "LONG" | "SHORT"; sent: number; analysed: number; errors: string[]; holds: string[]; reason: string };
 
 /** Only scanner signals — qualified entry-ready long and short setups — are handed to Whale System 2. */
 export function scannerPairsForWhales(rows: ScannerRow[], accountEquity: number, live: boolean, now = Date.now()): WhaleCandidate[] {
@@ -9,7 +10,7 @@ export function scannerPairsForWhales(rows: ScannerRow[], accountEquity: number,
 }
 
 async function readResult(response: Response): Promise<WhaleHandoffResult & { error?: string }> {
-  const result = await response.json() as { analysed?: unknown[]; approved?: number; excluded?: number; sent?: number; pending?: number; errors?: string[]; error?: string };
+  const result = await response.json() as { analysed?: unknown[]; approved?: number; excluded?: number; sent?: number; pending?: number; errors?: string[]; holds?: string[]; error?: string };
   return {
     analysed: Array.isArray(result.analysed) ? result.analysed.length : 0,
     approved: result.approved ?? 0,
@@ -17,14 +18,33 @@ async function readResult(response: Response): Promise<WhaleHandoffResult & { er
     sent: result.sent ?? 0,
     pending: result.pending ?? 0,
     errors: result.errors ?? (result.error ? [result.error] : []),
+    holds: result.holds ?? [],
     error: result.error,
   };
+}
+
+/** Explicit card request: analyse this scanner signal with Whale System 2 and push the screenshot report. */
+export async function sendSignalToWhale(candidate: WhaleCandidate, post: typeof fetch = fetch): Promise<WhaleButtonResult> {
+  try {
+    const response = await post("/api/ws2/scanner", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "send", signalsOnly: true, candidates: [candidate] }),
+    });
+    const result = await response.json() as { sent?: number; analysed?: number; errors?: string[]; holds?: string[]; reason?: string; error?: string };
+    const errors = result.errors ?? (result.error ? [result.error] : []);
+    const holds = result.holds ?? [];
+    const sent = result.sent ?? 0;
+    const reason = result.reason || errors[0] || holds[0] || (response.ok ? (sent ? candidate.symbol + " whale report sent to Telegram." : candidate.symbol + ": whale report was not sent.") : "Whale hand-off failed (" + response.status + ").");
+    return { symbol: candidate.symbol, side: candidate.side, sent, analysed: result.analysed ?? 0, errors, holds, reason };
+  } catch {
+    return { symbol: candidate.symbol, side: candidate.side, sent: 0, analysed: 0, errors: ["Could not confirm whale analysis or Telegram delivery."], holds: [], reason: "Could not confirm whale analysis or Telegram delivery." };
+  }
 }
 
 /** Queue scanner signals on the server, then keep asking the server to finish. Closing the page does not drop the queue. */
 export async function submitScannerPairs(candidates: WhaleCandidate[], post: typeof fetch = fetch,
   options: { onProgress?: (result: WhaleHandoffResult) => void; isCurrent?: () => boolean } = {}): Promise<WhaleHandoffResult> {
-  const total: WhaleHandoffResult = { analysed: 0, approved: 0, excluded: 0, sent: 0, pending: candidates.length, errors: [] };
+  const total: WhaleHandoffResult = { analysed: 0, approved: 0, excluded: 0, sent: 0, pending: candidates.length, errors: [], holds: [] };
   const unique = [...new Map(candidates.map(candidate => [candidate.symbol, candidate])).values()];
   if (!unique.length) return total;
   try {

@@ -11,7 +11,7 @@ const { telegramDecision } = mod.exports;
 const quiet = { mode: "ENTRIES_ONLY", enteredCoins: [] }, inSol = { mode: "ENTRIES_ONLY", enteredCoins: ["SOL"] }, loud = { mode: "EVERYTHING", enteredCoins: [] };
 
 test("Completed whale analysis reports are delivered even when they are not entry ready", () => {
-  for (const key of ["ws2:analysis:manual:SOLUSDT:1", "ws2:analysis:scanner:WIFUSDT:2", "ws2:analysis:automatic:BTCUSDT:3"]) {
+  for (const key of ["ws2:analysis:manual:SOLUSDT:1", "ws2:analysis:scanner:WIFUSDT:2", "ws2:analysis:automatic:BTCUSDT:3", "ws2:analysis:SOLUSDT:41612", "ws2:analysis:button:SOLUSDT:1"]) {
     const decision = telegramDecision(key, quiet);
     assert.equal(decision.send, true, key);
   }

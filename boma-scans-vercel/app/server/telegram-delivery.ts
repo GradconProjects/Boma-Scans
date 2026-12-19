@@ -56,15 +56,18 @@ export async function telegramPolicyContext(): Promise<PolicyContext> {
  * Every scheduled message passes through here, so this is where "confirmed entries only" is enforced: anything else is
  * dropped before it is claimed or sent.
  */
-export async function deliverEvents(config: TelegramConfig, events: TelegramEvent[], origin: string): Promise<{ sent: number; errors: string[]; filtered: number }> {
+export async function deliverEvents(config: TelegramConfig, events: TelegramEvent[], origin: string): Promise<{ sent: number; errors: string[]; filtered: number; duplicates: string[] }> {
   const token = env.TELEGRAM_BOT_TOKEN;
-  let sent = 0; const errors: string[] = [];
-  if (!token || !config.enabled) return { sent, errors: ["Telegram not configured"], filtered: 0 };
+  let sent = 0; const errors: string[] = []; const duplicates: string[] = [];
+  if (!token || !config.enabled) return { sent, errors: ["Telegram not configured"], filtered: 0, duplicates };
   const context = await telegramPolicyContext().catch(() => ({ mode: "ENTRIES_ONLY" as TelegramMode, enteredCoins: [] as string[] }));
   const allowed = events.filter(event => telegramDecision(event.key, context).send); const filtered = events.length - allowed.length;
   for (const event of allowed.slice(0, 100)) {
     const lines = event.lines;
-    if (!(await claim(event.key))) continue;
+    if (!(await claim(event.key))) {
+      duplicates.push(event.symbol || event.key);
+      continue;
+    }
     try {
       const chunks = telegramChunks(renderTelegramHtml(lines));
       for (const [index, chunk] of chunks.entries()) await telegramCall(token, "sendMessage", { chat_id: config.chatId, text: chunk, parse_mode: "HTML", ...(event.buttons && index === chunks.length - 1 ? { reply_markup: keyboardRows(event.buttons) } : {}) });
@@ -75,5 +78,5 @@ export async function deliverEvents(config: TelegramConfig, events: TelegramEven
       if (env.DB) await env.DB.prepare("UPDATE telegram_deliveries SET status='UNCONFIRMED' WHERE user_id=? AND signal_key=?").bind(OWNER_ID, "event:" + event.key).run();
     }
   }
-  return { sent, errors, filtered };
+  return { sent, errors, filtered, duplicates };
 }

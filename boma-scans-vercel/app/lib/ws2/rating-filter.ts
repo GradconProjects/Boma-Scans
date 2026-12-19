@@ -100,9 +100,9 @@ export function filterByRating<T>(items: T[], ratingOf: (item: T) => Ws2Rated | 
   return items.filter(item => matchesRatingFilter(ratingOf(item), chosen));
 }
 
-/** Automatic, scanner and manual Telegram reports use the saved minimum. Default 7/10. */
-export function shouldDeliverRatedReport(source: Ws2Rated | RatedSnapshot, _sourceKind: "manual" | "automatic" | "scanner", filter: RatingFilter): boolean {
-  return matchesRatingFilter(source, filter);
+/** Rating controls stay available for viewing. They do not block Telegram delivery of whale reports. */
+export function shouldDeliverRatedReport(_source: Ws2Rated | RatedSnapshot, _sourceKind: "manual" | "automatic" | "scanner", _filter: RatingFilter): boolean {
+  return true;
 }
 
 export function ratingFilterLabel(filter: RatingFilter): string {
@@ -131,8 +131,6 @@ export function ratingKeyboard(filter: RatingFilter = DEFAULT_RATING_FILTER) {
 
 export function ratingFilterSummary(filter: RatingFilter): string {
   const chosen = normalizeRatingFilter(filter);
-  const delivery = chosen.rating === "ALL"
-    ? "Automatic Telegram sends every completed whale analysis, including waiting, non-entry, opposing-direction and unrated reports."
-    : "Automatic Telegram sends a completed analysis only when the chosen plan rating meets this minimum. Pullback and market are judged separately. A missing rating is not treated as " + chosen.rating + "/10. If neither plan meets the minimum, the report is not sent.";
-  return "🎓 CALIBRATED RATING FILTER\nShowing: " + ratingFilterLabel(chosen) + "\nDefault minimum is 7/10 until you choose otherwise.\n\n" + delivery + "\n\nChoose a minimum from 1 to 10, or All ratings.";
+  const delivery = "This minimum only changes which whale readings are shown. Scanner signals that Whale System 2 analyses are pushed to Telegram regardless of calibrated rating, including unrated reports.";
+  return "🎓 CALIBRATED RATING FILTER\nShowing: " + ratingFilterLabel(chosen) + "\nDefault viewing minimum is 7/10 until you choose otherwise.\n\n" + delivery + "\n\nChoose a minimum from 1 to 10, or All ratings.";
 }

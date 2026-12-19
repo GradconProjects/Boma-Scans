@@ -10,6 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Slider } from "@/components/ui/slider";
 import { formatPrice, type ScannerRow } from "@/app/lib/chatgpt-scanner/market";
 import { notificationStatus, snapshotSignal, telegramSignalText, type SignalSnapshot } from "@/app/lib/chatgpt-scanner/signal-alerts";
+import { sendSignalToWhale } from "@/app/lib/chatgpt-scanner/whale-handoff";
 import type { useSignalAlerts } from "@/app/components/chatgpt-scanner/use-signal-alerts";
 
 export type SignalTab = "signals" | "notifications";
@@ -22,12 +23,28 @@ function SignalCard({signal, historical = false, now, onReview, onPaper}: {
   onReview: () => void; onPaper?: () => void;
 }) {
   const [copyFallback, setCopyFallback] = useState("");
+  const [whaleBusy, setWhaleBusy] = useState(false);
+  const [whaleStatus, setWhaleStatus] = useState("");
   const bullish = signal.side === "LONG";
   const warning = historical && (signal.withdrawnAt || now >= signal.expiresAt);
   async function copy() {
     const text = telegramSignalText(signal, historical, now);
     try { await navigator.clipboard.writeText(text); toast.success("Telegram-style signal copied"); setCopyFallback(""); }
     catch { setCopyFallback(text); }
+  }
+  async function sendToWhale() {
+    setWhaleBusy(true);
+    setWhaleStatus("Sending " + signal.symbol + " to Whale System 2…");
+    try {
+      const result = await sendSignalToWhale({ symbol: signal.symbol, side: signal.side });
+      setWhaleStatus(result.sent ? "Whale report sent to Telegram." : "Whale report not sent: " + result.reason);
+      if (result.sent) toast.success(signal.symbol + " whale report sent to Telegram");
+      else toast.error(result.reason);
+    } catch {
+      setWhaleStatus("Whale report not sent: Could not confirm whale analysis or Telegram delivery.");
+    } finally {
+      setWhaleBusy(false);
+    }
   }
   return <article className={"min-w-0 overflow-hidden rounded-2xl border border-l-[3px] bg-[#101923] " + (warning ? "border-slate-600/40 border-l-slate-500" : bullish ? "border-emerald-300/20 border-l-emerald-300" : "border-rose-300/20 border-l-rose-300")}>
     <div className={"border-b border-white/[0.06] p-4 sm:p-5 " + (bullish ? "bg-emerald-300/[0.035]" : "bg-rose-300/[0.035]")}>
@@ -44,7 +61,8 @@ function SignalCard({signal, historical = false, now, onReview, onPaper}: {
       <p className="text-sm leading-6 text-violet-200">₿ {signal.btcRelationship} · {signal.btcVerdict}</p>
       {signal.needsAcknowledgement && <p className="rounded-xl bg-amber-300/10 p-3 text-sm leading-6 text-amber-200">⚠️ Reduced-size acknowledgement required for BTC caution or a quality override.</p>}
       <p className="text-xs leading-5 text-slate-400">{historical ? "🗂️ Original alert levels. Open the chart for a fresh plan." : "✅ Required entry checks passed at the scan. Recheck the live chart and portfolio before entry."}</p>
-      <div className="flex flex-wrap gap-2"><Button type="button" onClick={onReview} className="rounded-xl"><LineChart className="mr-1.5 h-4 w-4"/>Review chart</Button><Button type="button" variant="outline" onClick={() => void copy()} className="rounded-xl"><Copy className="mr-1.5 h-4 w-4"/>Copy signal</Button><a className="rounded-xl border border-cyan-300/40 px-3 py-2 text-sm text-cyan-200" target="_blank" rel="noopener noreferrer" href={"https://boma-scans-version-15.bomsilaga.chatgpt.site/share-signal#" + encodeURIComponent(JSON.stringify(signal))}>Send to Telegram ↗</a>{onPaper && <Button type="button" variant="outline" className="rounded-xl" onClick={onPaper}>📄 Paper plan</Button>}</div>
+      <div className="flex flex-wrap gap-2"><Button type="button" onClick={onReview} className="rounded-xl"><LineChart className="mr-1.5 h-4 w-4"/>Review chart</Button><Button type="button" variant="outline" onClick={() => void copy()} className="rounded-xl"><Copy className="mr-1.5 h-4 w-4"/>Copy signal</Button><a className="rounded-xl border border-cyan-300/40 px-3 py-2 text-sm text-cyan-200" target="_blank" rel="noopener noreferrer" href={"https://boma-scans-version-15.bomsilaga.chatgpt.site/share-signal#" + encodeURIComponent(JSON.stringify(signal))}>Send to Telegram ↗</a><Button type="button" variant="outline" disabled={whaleBusy} onClick={() => void sendToWhale()} className="rounded-xl border-fuchsia-300/40 text-fuchsia-100">{whaleBusy ? "Sending to whale…" : "Send to whale"}</Button>{onPaper && <Button type="button" variant="outline" className="rounded-xl" onClick={onPaper}>📄 Paper plan</Button>}</div>
+      {whaleStatus && <p role="status" className={"text-sm leading-6 " + (whaleStatus.startsWith("Whale report sent") ? "text-emerald-200" : whaleStatus.startsWith("Sending") ? "text-cyan-100" : "text-amber-200")}>{whaleStatus}</p>}
       {copyFallback && <label className="block text-sm text-amber-200">Copy is blocked by your browser. Select this text:<textarea readOnly value={copyFallback} onFocus={event => event.currentTarget.select()} rows={10} className="mt-2 w-full rounded-xl border border-border bg-slate-950 p-3 font-mono text-xs text-slate-200"/></label>}
     </div>
   </article>;
