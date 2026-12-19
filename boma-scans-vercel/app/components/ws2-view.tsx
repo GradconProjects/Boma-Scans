@@ -5,9 +5,11 @@ import { fmt, type Levels } from "@/app/lib/ws2/engine";
 import { spanWords, type Ws2Calibration, type Ws2Rated as Ws2Result } from "@/app/lib/ws2/rating";
 import type { Ws2LogEntry, Ws2Performance } from "@/app/lib/ws2/outcomes";
 import type { Ws2Source } from "@/app/lib/ws2/registry";
+import { RatingFilterButtons } from "@/app/components/rating-filter-buttons";
+import { DEFAULT_RATING_FILTER, filterByRating, normalizeRatingFilter, type RatingFilter } from "@/app/lib/ws2/rating-filter";
 
-type Settings = { watch: string[]; alerts: boolean; universe: number; equity: number; riskPct: number; leverage: number };
-type BoardRow = { coin: string; symbol: string; at: number; status: string; side: string | null; price: number | null; scores: Record<string, number>; headline: string; squeeze: string; top: string; whales: string; rating?: number | null };
+type Settings = { watch: string[]; alerts: boolean; universe: number; equity: number; riskPct: number; leverage: number; ratingFilter?: string | number; ratingPlan?: string };
+type BoardRow = { coin: string; symbol: string; at: number; status: string; side: string | null; price: number | null; scores: Record<string, number>; headline: string; squeeze: string; top: string; whales: string; rating?: number | null; pullbackRating?: number | null; marketRating?: number | null };
 type Stat = { n?: number; filled?: number; avgNetR?: number | null; se?: number | null; won?: number | null };
 type Comparison = { builtFrom: { ws2Readings: number; ws2Pairs: number; from: string; to: string }; ws2: Record<string, Stat | Record<string, Stat>>; scanner: { pairs: number; hourlyEvaluations: number; from: string; to: string; levels: Record<string, { signals: number; all: Stat; LONG: Stat; SHORT: Stat }>; windows: Record<string, Record<string, Stat | Record<string, Stat>>> }; earlierBacktest: { withFormingCandles: { n: number; avgRTaker: number }; closedCandlesOnly: { n: number; avgRTaker: number }; sameReplay23Pairs: { n: number; avgNetR: number; se: number } } };
 type Overview = { scannerHandoff?: { at: number; requested: string[]; analysed: unknown[]; sent: number; errors: string[] } | null; version: string; calibration: Omit<Ws2Calibration, "pairStats">; comparison: Comparison; settings: Settings; log: Ws2LogEntry[]; board: BoardRow[]; performance: Ws2Performance[]; sources: Ws2Source[]; weights: Record<string, number>; thresholds: Record<string, number>; schedule: { ok: boolean; error?: string } | null; error?: string };
@@ -21,9 +23,10 @@ function Bar({ label, value, tone, hint }: { label: string; value: number; tone:
 function Group({ icon, title, verdict, lines }: { icon: string; title: string; verdict: string; lines: string[] }) {
   return <div className="rounded-xl border border-white/[0.08] bg-slate-950/60 p-3"><p className="text-sm font-bold text-white">{icon} {title}</p><p className="mt-1 text-sm font-semibold text-violet-100">{verdict}</p><ul className="mt-2 space-y-1 text-xs leading-5 text-slate-300">{lines.map(l => <li key={l}>• {l}</li>)}</ul></div>;
 }
-function LevelsCard({ title, lv, side, note }: { title: string; lv: Levels; side: string; note: string }) {
+function LevelsCard({ title, lv, side, note, rating }: { title: string; lv: Levels; side: string; note: string; rating?: number | null }) {
   return <div className="rounded-xl border border-white/[0.08] bg-slate-950/60 p-3 text-xs leading-5">
     <p className="text-sm font-bold text-white">{title}</p><p className="text-slate-400">{note}</p>
+    <p className="mt-1 text-fuchsia-100">🎓 Calibrated rating: {rating ? rating + "/10" : "missing"}</p>
     <p className="mt-2 font-mono text-slate-100">👉 Entry {fmt(lv.entryLow)} – {fmt(lv.entryHigh)}</p>
     <p className="font-mono text-rose-200">❌ Stop {fmt(lv.stop)} ({lv.stopAtr} ATR, {(Math.abs(lv.entry - lv.stop) / lv.entry * 100).toFixed(2)}%)</p>
     {lv.targets.map((t, i) => <p key={t.price} className="font-mono text-emerald-200">🎯 TP{i + 1} {fmt(t.price)} · {t.r}R <span className="font-sans text-[10px] text-slate-500">{t.source}{t.exitPct !== undefined ? " | close " + t.exitPct.toFixed(1) + "%" : ""}</span></p>)}
@@ -97,8 +100,8 @@ function ResultView({ r }: { r: Ws2Result }) {
       </div>
     </div>
     {r.side && (r.levels.pullback || r.levels.market) && <div className="grid gap-3 lg:grid-cols-2">
-      {r.levels.pullback && <LevelsCard title={"Pullback entry (" + r.side + ")"} lv={r.levels.pullback} side={r.side} note="Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."/>}
-      {r.levels.market && <LevelsCard title={"Market entry now (" + r.side + ")"} lv={r.levels.market} side={r.side} note="Recalculated from the current price with its own stop and targets. Only for ENTRY READY."/>}
+      {r.levels.pullback && <LevelsCard title={"Pullback entry (" + r.side + ")"} lv={r.levels.pullback} side={r.side} rating={r.side ? r.calibration.ratings[r.side].pullback?.rating ?? null : null} note="Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."/>}
+      {r.levels.market && <LevelsCard title={"Market entry now (" + r.side + ")"} lv={r.levels.market} side={r.side} rating={r.side ? r.calibration.ratings[r.side].market?.rating ?? null : null} note="Recalculated from the current price with its own stop and targets. Only for ENTRY READY."/>}
     </div>}
     <details className="rounded-2xl border border-white/[0.08] bg-slate-950/50 p-4 text-sm">
       <summary className="cursor-pointer font-semibold text-white">🔍 Score breakdown: every component, its weight and raw values</summary>
@@ -198,6 +201,9 @@ export function Ws2View() {
   }, [load]);
   const save = async (patch: Partial<Settings>) => { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "settings", ...patch }) })).json() as { settings?: Settings }; if (d.settings) setOverview(o => o ? { ...o, settings: d.settings! } : o); };
   const st = overview?.settings;
+  const ratingFilter = normalizeRatingFilter({ rating: st?.ratingFilter ?? DEFAULT_RATING_FILTER.rating, plan: st?.ratingPlan ?? DEFAULT_RATING_FILTER.plan });
+  const saveRatingFilter = (next: RatingFilter) => void save({ ratingFilter: next.rating, ratingPlan: next.plan });
+  const visibleBoard = overview ? filterByRating(overview.board, row => row, ratingFilter) : [];
   return <main className="mx-auto min-h-screen max-w-6xl px-4 pb-24 pt-6 text-slate-100">
     <p className="text-xs font-bold uppercase tracking-widest text-fuchsia-200">Boma Scans · separate system</p>
     <h1 className="mt-1 text-3xl font-bold text-white">🐋² Whale System 2</h1>
@@ -211,17 +217,22 @@ export function Ws2View() {
 
     {tab === "board" && <section className="mt-4 space-y-3">
       <p className="text-sm leading-6 text-slate-300">Every coin System 2 has read in the last 24 hours, best opportunity first. The automatic scan covers your watchlist every 15 minutes and rotates through the {st?.universe || "watchlist-only"}{st?.universe ? " most-traded Bybit pairs" : ""}, about once an hour. Most rows will say wait or no trade; that is the system working.</p>
-      {st && <p className="flex flex-wrap items-center gap-3 text-xs text-slate-300"><label>Scan the top <select value={st.universe} onChange={e => void save({ universe: Number(e.target.value) })} className="rounded border border-white/10 bg-slate-900 px-1 py-0.5"><option value={0}>0 (watchlist only)</option><option value={20}>20</option><option value={40}>40</option><option value={80}>80</option></select> Bybit pairs by turnover</label><label className="flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Send every automatic whale analysis to Telegram</label><Button type="button" size="sm" variant="ghost" onClick={() => void load()} className="rounded-lg">Refresh</Button></p>}
+      {st && <p className="flex flex-wrap items-center gap-3 text-xs text-slate-300"><label>Scan the top <select value={st.universe} onChange={e => void save({ universe: Number(e.target.value) })} className="rounded border border-white/10 bg-slate-900 px-1 py-0.5"><option value={0}>0 (watchlist only)</option><option value={20}>20</option><option value={40}>40</option><option value={80}>80</option></select> Bybit pairs by turnover</label><label className="flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Send automatic whale analyses that meet the saved rating minimum</label><Button type="button" size="sm" variant="ghost" onClick={() => void load()} className="rounded-lg">Refresh</Button></p>}
+      <div className="rounded-2xl border border-fuchsia-300/20 bg-fuchsia-300/[0.04] p-3"><RatingFilterButtons filter={ratingFilter} onChange={saveRatingFilter} /><p className="mt-2 text-xs text-slate-500">Default minimum is 7/10. A row stays if the chosen plan rating meets that minimum. Pullback and market are judged separately. Choose All ratings to include unrated readings.</p></div>
       {overview && overview.board.length === 0 ? <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">No readings yet. The first automatic scan fills this within 15 minutes, or analyse a coin yourself.</p>
-        : overview && <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-slate-950/40"><table className="w-full text-xs"><thead><tr className="text-left text-slate-500">{["Coin", "Status", "Bias", "Rating", "Opp.", "Bull / Bear", "Entry L / S", "Exh.", "Data", "Squeeze stage", "Whales", "Top traders", "Read"].map(h => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
-          <tbody>{overview.board.map(b => <tr key={b.symbol} onClick={() => { setCoin(b.coin); void analyse(b.symbol); }} className="cursor-pointer border-t border-white/[0.05] align-top hover:bg-white/[0.04]">
+        : overview && visibleBoard.length === 0 ? <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">No whale analysis meets this calibrated rating minimum. Choose All ratings to see every reading, including unrated ones.</p>
+        : overview && <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-slate-950/40"><table className="w-full text-xs"><thead><tr className="text-left text-slate-500">{["Coin", "Status", "Bias", "Lead", "Pullback", "Market", "Opp.", "Bull / Bear", "Entry L / S", "Exh.", "Data", "Squeeze stage", "Whales", "Top traders", "Read"].map(h => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
+          <tbody>{visibleBoard.map(b => <tr key={b.symbol} onClick={() => { setCoin(b.coin); void analyse(b.symbol); }} className="cursor-pointer border-t border-white/[0.05] align-top hover:bg-white/[0.04]">
             <td className="p-2 font-mono font-bold text-white">{b.coin}<span className="block text-[10px] font-normal text-slate-500">{b.price ? fmt(b.price) : ""}</span></td>
             <td className="p-2"><span className={"rounded-full border px-2 py-0.5 font-semibold " + statusTone(b.status)}>{b.status}</span></td>
             <td className={"p-2 font-semibold " + (b.side === "LONG" ? "text-emerald-300" : b.side === "SHORT" ? "text-rose-300" : "text-slate-500")}>{b.side ?? "—"}</td>
-            <td className={"p-2 font-mono font-bold " + (!b.rating ? "text-slate-500" : b.rating <= 2 ? "text-rose-300" : b.rating <= 5 ? "text-amber-200" : "text-emerald-300")}>{b.rating ? b.rating + "/10" : "—"}</td><td className="p-2 font-mono text-cyan-200">{b.scores.opportunity}</td><td className="p-2 font-mono">{b.scores.bullishBias} / {b.scores.bearishBias}</td><td className="p-2 font-mono">{b.scores.longEntry} / {b.scores.shortEntry}</td><td className="p-2 font-mono text-amber-200">{b.scores.exhaustion}</td><td className="p-2 font-mono">{b.scores.reliability}</td>
+            <td className={"p-2 font-mono font-bold " + (!b.rating ? "text-slate-500" : b.rating <= 2 ? "text-rose-300" : b.rating <= 5 ? "text-amber-200" : "text-emerald-300")}>{b.rating ? b.rating + "/10" : "missing"}</td>
+            <td className={"p-2 font-mono " + (!b.pullbackRating ? "text-slate-500" : "text-fuchsia-100")}>{b.pullbackRating ? b.pullbackRating + "/10" : "missing"}</td>
+            <td className={"p-2 font-mono " + (!b.marketRating ? "text-slate-500" : "text-fuchsia-100")}>{b.marketRating ? b.marketRating + "/10" : "missing"}</td>
+            <td className="p-2 font-mono text-cyan-200">{b.scores.opportunity}</td><td className="p-2 font-mono">{b.scores.bullishBias} / {b.scores.bearishBias}</td><td className="p-2 font-mono">{b.scores.longEntry} / {b.scores.shortEntry}</td><td className="p-2 font-mono text-amber-200">{b.scores.exhaustion}</td><td className="p-2 font-mono">{b.scores.reliability}</td>
             <td className="p-2 text-slate-300">{b.squeeze}</td><td className="p-2 text-slate-300">{b.whales}</td><td className="p-2 text-slate-300">{b.top.split(":")[0]}</td><td className="p-2 text-slate-400">{melbourne(b.at)}</td>
           </tr>)}</tbody></table></div>}
-      <p className="text-xs text-slate-500">Tap a row for the full reading. Rating is the calibrated 1–10 grade from the multi-year test across {overview?.calibration.pairs ?? "all"} pairs; 1–2 is flagged, never blocked.</p>
+      <p className="text-xs text-slate-500">Tap a row for the full reading. Showing {visibleBoard.length} of {overview?.board.length ?? 0}. Rating is the calibrated 1–10 grade from the multi-year test across {overview?.calibration.pairs ?? "all"} pairs; 1–2 is flagged, never blocked. Pullback and market ratings are listed separately.</p>
     </section>}
 
     {tab === "analyse" && <section className="mt-4 space-y-4">
@@ -236,7 +247,7 @@ export function Ws2View() {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {st.watch.map(c => <span key={c} className="rounded-full border border-white/10 px-2 py-0.5 font-mono">{c} <button type="button" aria-label={"Remove " + c} onClick={() => void save({ watch: st.watch.filter(x => x !== c) })} className="ml-1 text-rose-300">×</button></span>)}
           {result && !st.watch.includes(result.coin) && st.watch.length < 8 && <Button type="button" size="sm" variant="outline" onClick={() => void save({ watch: [...st.watch, result.coin] })} className="rounded-lg">+ Watch {result.coin}</Button>}
-          <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Send every automatic whale analysis to Telegram</label>
+          <label className="ml-auto flex items-center gap-1"><input type="checkbox" checked={st.alerts} onChange={e => void save({ alerts: e.target.checked })}/> Send automatic whale analyses that meet the saved rating minimum</label>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <label>Equity $ <input type="number" defaultValue={st.equity} onBlur={e => void save({ equity: Number(e.target.value) })} className="w-24 rounded border border-white/10 bg-slate-900 px-1 py-0.5 font-mono"/></label>

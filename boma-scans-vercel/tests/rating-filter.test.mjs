@@ -1,0 +1,216 @@
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import Module, { createRequire } from "node:module";
+import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+const cache = new Map();
+
+function loadTs(relPath) {
+  const full = path.resolve(ROOT, relPath);
+  if (cache.has(full)) return cache.get(full).exports;
+  if (full.endsWith(".json")) {
+    const data = JSON.parse(readFileSync(full, "utf8"));
+    cache.set(full, { exports: data });
+    return data;
+  }
+  const mod = new Module(full);
+  cache.set(full, mod);
+  mod.require = (id) => {
+    if (id.startsWith("@/")) {
+      const target = id.slice(2);
+      for (const ext of ["", ".ts", ".tsx", ".json"]) {
+        try {
+          const p = path.resolve(ROOT, target + ext);
+          readFileSync(p);
+          return loadTs(target + ext);
+        } catch {
+          // try next extension
+        }
+      }
+    }
+    return require(id);
+  };
+  const code = ts.transpileModule(readFileSync(full, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, resolveJsonModule: true, esModuleInterop: true },
+  }).outputText;
+  mod._compile(code, full);
+  return mod.exports;
+}
+
+const filter = loadTs("app/lib/ws2/rating-filter.ts");
+const plans = loadTs("app/lib/ws2/entry-plan-lines.ts");
+const report = loadTs("app/lib/ws2/telegram-report.ts");
+const delivery = loadTs("app/server/ws2-telegram.ts");
+const calibrated = loadTs("app/lib/ws2/calibrated.ts");
+
+function reading(overrides = {}) {
+  return {
+    version: "WS2-0.3",
+    coin: "SOL",
+    symbol: "SOLUSDT",
+    at: 1,
+    price: 100,
+    status: "AWAITING PULLBACK",
+    side: "LONG",
+    headline: "Wait for a pullback.",
+    scores: { bullishBias: 50, bearishBias: 20, longEntry: 40, shortEntry: 10, longSqueeze: 10, shortSqueeze: 20, exhaustion: 20, reliability: 80, opportunity: 40 },
+    whales: { verdict: "UNAVAILABLE", lines: [] },
+    institutions: { verdict: "UNAVAILABLE", lines: [] },
+    retail: { verdict: "UNAVAILABLE", lines: [] },
+    fundingRead: { verdict: "ORDINARY", lines: [] },
+    oi: { read: "UNAVAILABLE" },
+    btc: { verdict: "BTC mixed" },
+    squeeze: { long: { stage: "LOW" }, short: { stage: "LOW" } },
+    missing: ["Whale positions (no history)"],
+    sizing: "NOT AUTHORISED",
+    activate: ["Wait for the zone"],
+    invalidate: ["Stop trades first"],
+    explain: [],
+    calibration: {
+      lead: { rating: 6, avgNetR: -0.1, n: 10, won: 0.4, se: 0.1, p: 0.4 },
+      leadPlain: "Lead rating 6/10.",
+      lowRating: false,
+      weekday: null,
+      flags: ["Target ladder changed"],
+      pair: null,
+      ratings: {
+        LONG: { pullback: { rating: 8 }, market: { rating: 5 } },
+        SHORT: { pullback: { rating: 4 }, market: { rating: 3 } },
+      },
+    },
+    plans: {
+      LONG: {
+        pullback: { entryLow: 99, entryHigh: 101, entry: 100, stop: 95, stopAtr: 1, targets: [{ price: 107.5, r: 1.5, source: "1.5R", exitPct: 50 }, { price: 110, r: 2, source: "2R", exitPct: 50 }], weightedR: 1.75, size: { riskUsd: 40, qty: 8, notional: 800, margin: 160, estLiquidation: 80, liquidationSafe: true } },
+        market: { entryLow: 100, entryHigh: 100, entry: 100, stop: 96, stopAtr: 1, targets: [{ price: 106, r: 1.5, source: "1.5R", exitPct: 50 }, { price: 108, r: 2, source: "2R", exitPct: 50 }], weightedR: 1.75, size: { riskUsd: 40, qty: 10, notional: 1000, margin: 200, estLiquidation: 80, liquidationSafe: true } },
+      },
+      SHORT: { pullback: null, market: null },
+    },
+    levels: { pullback: null, market: null },
+    ...overrides,
+  };
+}
+
+test("default minimum is 7/10 and All ratings is an explicit choice", () => {
+  assert.equal(filter.DEFAULT_RATING_FILTER.rating, 7);
+  assert.equal(filter.normalizeRatingFilter({}).rating, 7);
+  assert.equal(filter.parseRatingChoice("ALL"), "ALL");
+  assert.equal(filter.parseRatingChoice("7"), 7);
+  assert.equal(filter.parseRatingChoice("11"), null);
+});
+
+test("pullback and market ratings are judged separately against the minimum", () => {
+  const row = reading();
+  assert.equal(filter.calibratedRatingOf(row, "pullback"), 8);
+  assert.equal(filter.calibratedRatingOf(row, "market"), 5);
+  assert.equal(filter.matchesRatingFilter(row, { rating: 7, plan: "either" }), true, "pullback 8 keeps the analysis");
+  assert.equal(filter.matchesRatingFilter(row, { rating: 7, plan: "pullback" }), true);
+  assert.equal(filter.matchesRatingFilter(row, { rating: 7, plan: "market" }), false, "market 5 does not meet 7");
+  assert.equal(filter.matchesRatingFilter(row, { rating: 9, plan: "either" }), false);
+  const missing = reading({ calibration: { ...reading().calibration, ratings: { LONG: { pullback: null, market: null }, SHORT: { pullback: null, market: null } } } });
+  assert.equal(filter.matchesRatingFilter(missing, { rating: 7, plan: "either" }), false, "a missing rating is not treated as 7");
+  assert.equal(filter.matchesRatingFilter(missing, { rating: "ALL", plan: "either" }), true);
+  assert.equal(filter.matchesRatingFilter(null, { rating: 7, plan: "either" }), false);
+});
+
+test("choosing a minimum filters lists, and All ratings restores unrated results", () => {
+  const rows = [
+    { symbol: "AAAUSDT", pullbackRating: 8, marketRating: 4 },
+    { symbol: "BBBUSDT", pullbackRating: 6, marketRating: 9 },
+    { symbol: "CCCUSDT", pullbackRating: null, marketRating: null },
+  ];
+  assert.deepEqual(filter.filterByRating(rows, row => row, { rating: 7, plan: "either" }).map(row => row.symbol), ["AAAUSDT", "BBBUSDT"]);
+  assert.deepEqual(filter.filterByRating(rows, row => row, { rating: 7, plan: "pullback" }).map(row => row.symbol), ["AAAUSDT"]);
+  assert.deepEqual(filter.filterByRating(rows, row => row, { rating: 7, plan: "market" }).map(row => row.symbol), ["BBBUSDT"]);
+  assert.equal(filter.filterByRating(rows, row => row, { rating: "ALL", plan: "either" }).length, 3);
+});
+
+test("Telegram keyboard offers every minimum, All ratings, and separate plan choices", () => {
+  const keyboard = filter.ratingKeyboard({ rating: 7, plan: "either" });
+  const data = keyboard.inline_keyboard.flat().map(button => button.callback_data);
+  assert.ok(data.includes("rating:ALL"));
+  assert.ok(data.includes("rating:7"));
+  assert.ok(data.includes("rating:10"));
+  assert.ok(data.includes("rplan:pullback"));
+  assert.ok(data.includes("rplan:market"));
+  assert.match(filter.ratingFilterSummary({ rating: 7, plan: "either" }), /minimum 7\/10/);
+  assert.match(filter.ratingFilterSummary({ rating: "ALL", plan: "either" }), /every completed whale analysis/);
+});
+
+test("default 7/10 delivery keeps a report when one plan meets the minimum and skips when neither does", async () => {
+  const events = [];
+  const kept = reading();
+  const dropped = reading({
+    symbol: "WIFUSDT",
+    coin: "WIF",
+    calibration: { ...reading().calibration, ratings: { LONG: { pullback: { rating: 6 }, market: { rating: 4 } }, SHORT: { pullback: null, market: null } } },
+  });
+  const unrated = reading({
+    symbol: "BTCUSDT",
+    coin: "BTC",
+    side: null,
+    calibration: { ...reading().calibration, lead: null, ratings: { LONG: { pullback: null, market: null }, SHORT: { pullback: null, market: null } } },
+  });
+  const result = await delivery.sendWs2Analyses([kept, dropped, unrated], "https://example.com", "automatic", {
+    telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: 7, plan: "either" }),
+    ws2RatedLines: (item, chosen) => report.formatWs2TelegramReport(item, "automatic", chosen),
+    deliverEvents: async (_config, batch) => {
+      events.push(...batch);
+      return { sent: batch.length, errors: [], filtered: 0 };
+    },
+  });
+  assert.equal(result.sent, 1);
+  assert.equal(result.skipped, 2);
+  assert.equal(events[0].symbol, "SOLUSDT");
+  const text = events[0].lines.join("\n");
+  assert.match(text, /📍 PULLBACK ENTRY/);
+  assert.match(text, /📍 MARKET ENTRY/);
+  assert.match(text, /Calibrated rating \(pullback\): 8\/10 · meets minimum 7\/10/);
+  assert.match(text, /Calibrated rating \(market\): 5\/10 · below minimum 7\/10 · not treated as passing/);
+  assert.match(text, /🚩 CAUTIONS \/ MISSING DATA/);
+  assert.match(text, /Missing data: Whale positions/);
+});
+
+test("All ratings sends unrated completed analyses again", async () => {
+  const events = [];
+  const unrated = reading({ side: null, calibration: { ...reading().calibration, lead: null, ratings: { LONG: { pullback: null, market: null }, SHORT: { pullback: null, market: null } } } });
+  const result = await delivery.sendWs2Analyses([unrated], "https://example.com", "scanner", {
+    telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
+    ws2RatedLines: item => [item.status],
+    deliverEvents: async (_config, batch) => {
+      events.push(...batch);
+      return { sent: batch.length, errors: [], filtered: 0 };
+    },
+  });
+  assert.equal(result.sent, 1);
+  assert.equal(events.length, 1);
+});
+
+test("formatted whale report keeps both plans, missing ratings, and emoji block headings", () => {
+  const lines = plans.ws2EntryPlanLines(reading(), "LONG", { rating: 7, plan: "either" });
+  const text = lines.join("\n");
+  assert.match(text, /📍 PULLBACK ENTRY \(LONG\)/);
+  assert.match(text, /👉 Entry: /);
+  assert.match(text, /❌ Stop: /);
+  assert.match(text, /🎯 TP1: /);
+  assert.match(text, /🎯 TP2: /);
+  assert.match(text, /💰 Position size: risk \$40.00/);
+  assert.match(text, /⚙️ Management: take half at 1.5R/);
+  assert.match(text, /below minimum 7\/10/);
+  const missing = plans.ws2EntryPlanLines(reading({
+    calibration: { ...reading().calibration, ratings: { LONG: { pullback: null, market: { rating: 9 } }, SHORT: { pullback: null, market: null } } },
+  }), "LONG", { rating: 7, plan: "either" }).join("\n");
+  assert.match(missing, /Calibrated rating \(pullback\): missing/);
+  assert.doesNotMatch(missing, /Model rating/);
+  const full = report.formatWs2TelegramReport(reading(), "manual", { rating: 7, plan: "either" }).join("\n");
+  assert.match(full, /🟢 LONG · AWAITING PULLBACK/);
+  assert.match(full, /✅ WHAT TO DO/);
+  assert.match(full, /🎓 CALIBRATED RATING/);
+  assert.ok(calibrated.ws2RatedLines(reading()).join("\n").includes("WHALE SYSTEM 2"));
+});

@@ -175,6 +175,7 @@ Did each input predict the next 24 hours? (0.50 = coin flip)
 ### What changed in the app because of it
 
 - Every reading carries a **calibrated rating from 1 to 10** with the record of similar setups in the unseen data: how often they finished in profit and the average result after fees.
+- The site and Telegram can filter by a saved minimum calibrated rating. The default minimum is **7/10**. Pullback and market ratings are judged separately. A missing rating is not treated as 7 or higher. **All ratings** shows unrated results again.
 - **Setups rated 1–2 are flagged**, with the reason in one sentence. Nothing is blocked: the status the engine gave stands.
 - ENTRY READY is worded as a fair entry, not a proven edge.
 - **Monday and Tuesday (Melbourne) are flagged**, with the reason. Entries on those days lost money in both systems across three years; see `docs/SYSTEM-COMPARISON.md`. The signal itself is not held.

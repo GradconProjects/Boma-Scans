@@ -130,6 +130,10 @@ function makeWs2(overrides = {}) {
       weekday: null,
       flags: [],
       pair: null,
+      ratings: {
+        LONG: { pullback: { rating: 8 }, market: { rating: 8 } },
+        SHORT: { pullback: { rating: 8 }, market: { rating: 8 } },
+      },
     },
     levels: { pullback: null, market: null },
     components: [],
@@ -156,7 +160,9 @@ test("bridge formats WS2 agreement, scanner entry/stop/targets, and WS2 link", (
   const text = event.lines.join("\n");
 
   assert.ok(event.key.startsWith("ws2:scanner:SOLUSDT:LONG:"));
-  assert.match(text, /WHALE SYSTEM 2 × BOMA SCANNER · SOL · LONG/);
+  assert.match(text, /WHALE SYSTEM 2 × BOMA SCANNER/);
+  assert.match(text, /SOL · SOLUSDT/);
+  assert.match(text, /🟢 LONG/);
   assert.match(text, /WS2 VERDICT: AGREES · ENTRY READY/);
   assert.match(text, /Calibrated rating: 8\/10/);
   assert.match(text, /Entry: .*182.5/);
@@ -300,6 +306,7 @@ for (const source of ["manual", "automatic"]) {
       makeWs2({ side: null }),
     ], "https://boma-scans.vercel.app", source, {
       telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+      loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
       ws2RatedLines: reading => [reading.headline],
       deliverEvents: async (_config, batch) => {
         events.push(...batch);
@@ -319,6 +326,7 @@ for (const source of ["manual", "automatic"]) {
 test("non-entry whale readings are delivered as clearly labelled reports", async () => {
   const result = await whaleDelivery.sendWs2Analyses([makeWs2({ status: "NO TRADE" })], "https://example.com", "manual", {
     telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
     ws2RatedLines: reading => [reading.status],
     deliverEvents: async (_config, events) => { assert.match(events[0].lines.join("\n"), /NO TRADE/); return { sent: 1, filtered: 0, errors: [] }; },
   });
@@ -328,11 +336,13 @@ test("non-entry whale readings are delivered as clearly labelled reports", async
 test("disabled Telegram and delivery errors are reported without losing the analysis", async () => {
   const disabled = await whaleDelivery.sendWs2Analyses([makeWs2()], "https://example.com", "manual", {
     telegramConfig: async () => ({ enabled: false, chatId: "12345" }),
+    loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
   });
   assert.equal(disabled.sent, 0);
   assert.match(disabled.errors[0], /disabled/);
   const failed = await whaleDelivery.sendWs2Analyses([makeWs2()], "https://example.com", "manual", {
     telegramConfig: async () => { throw new Error("private-token-must-not-leak"); },
+    loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
   });
   assert.equal(failed.sent, 0);
   assert.ok(failed.errors.length);
@@ -367,16 +377,19 @@ test("whale pullback and market Telegram plans keep their own levels and risk fi
     size: { riskUsd: 1.5, qty: entry, notional: entry * 2, margin: entry / 2, estLiquidation: stop - 0.01, liquidationSafe: false } });
   const reading = makeWs2({ plans: { LONG: { pullback: plan(0.26, 0.24, 0.28), market: plan(0.30, 0.27, 0.33) } } });
   const text = formatter.ws2EntryPlanLines(reading).join("\n");
-  const [pullback, market] = text.split("MARKET ENTRY NOW (LONG)");
-  assert.match(pullback, /PULLBACK ENTRY \(LONG\)/);
+  const [pullback, market] = text.split("📍 MARKET ENTRY (LONG)");
+  assert.match(pullback, /📍 PULLBACK ENTRY \(LONG\)/);
   assert.match(pullback, /0\.24/);
   assert.doesNotMatch(pullback, /0\.33/);
   assert.match(market, /0\.27/);
   assert.match(market, /0\.33/);
   assert.doesNotMatch(market, /0\.28/);
   assert.match(market, /WARNING: too close to stop/);
+  assert.match(text, /🎓 Calibrated rating \(pullback\)/);
+  assert.match(text, /🎓 Calibrated rating \(market\)/);
+  assert.doesNotMatch(text, /Model rating/);
   reading.plans.LONG.market = null;
-  const missing = formatter.ws2EntryPlanLines(reading).join("\n").split("MARKET ENTRY NOW (LONG)")[1];
+  const missing = formatter.ws2EntryPlanLines(reading).join("\n").split("📍 MARKET ENTRY (LONG)")[1];
   assert.match(missing, /No supported plan/);
   assert.doesNotMatch(missing, /0\.24/);
 });

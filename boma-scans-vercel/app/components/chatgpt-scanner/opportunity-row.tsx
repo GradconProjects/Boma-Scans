@@ -8,9 +8,10 @@ import { buildAdaptiveLeveragePlan } from "@/app/lib/chatgpt-scanner/leverage";
 import { formatPrice, type ScannerRow } from "@/app/lib/chatgpt-scanner/market";
 import { isMediumRiskTake } from "@/app/lib/chatgpt-scanner/recommendations";
 
-export function OpportunityRow({row, active, live, equity, onSelect, onTrade}: {
+export function OpportunityRow({row, active, live, equity, onSelect, onTrade, calibratedRating}: {
   row: ScannerRow; active: boolean; live: boolean; equity: number;
   onSelect: () => void; onTrade: (mode: "PAPER" | "MANUAL_LIVE") => void;
+  calibratedRating?: number | null;
 }) {
   const [open, setOpen] = useState(false);
   const take = isMediumRiskTake(row, live);
@@ -42,7 +43,7 @@ export function OpportunityRow({row, active, live, equity, onSelect, onTrade}: {
           <span><span className="block font-mono text-sm font-bold text-white">{row.symbol.replace("USDT", "")}<span className="text-slate-500">/USDT</span></span><span className="mt-1 block font-mono text-xs text-slate-500">{formatPrice(row.price)}</span></span>
           <span className={"text-xs font-bold " + (row.bias === "LONG" ? "text-emerald-300" : "text-rose-300")}>{row.bias}<span className="mt-1 block text-xs text-slate-500">{take ? "READY" : row.decision}</span></span>
           <span className="hidden font-mono text-sm text-slate-300 lg:block">{row.score}<span className="block font-sans text-xs text-slate-600">TA</span></span>
-          <span className="font-mono text-base font-bold text-cyan-100">{row.ratingGrade}<span className="ml-1 text-xs text-slate-500">{row.ratingScore}</span></span>
+          <span className="font-mono text-base font-bold text-cyan-100">{row.ratingGrade}<span className="ml-1 text-xs text-slate-500">{row.ratingScore}</span>{calibratedRating ? <span className="mt-1 block text-[10px] font-semibold text-fuchsia-200">WS2 {calibratedRating}/10</span> : <span className="mt-1 block text-[10px] font-normal text-slate-600">WS2 unrated</span>}</span>
           <span className={"col-start-1 w-fit rounded-full px-2 py-1 text-xs font-semibold lg:col-auto " + riskColor}>{row.riskBand}</span>
           <span className="hidden text-xs text-slate-400 lg:block">{row.setupType}</span>
           <span className="hidden font-mono text-sm text-emerald-200 lg:block">{row.netRewardR.toFixed(2)}R</span>

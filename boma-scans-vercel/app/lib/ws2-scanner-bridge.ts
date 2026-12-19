@@ -230,7 +230,7 @@ function entryPlanLines(signal: SignalSnapshot, ws2: Ws2Rated | null): string[] 
   } else {
     lines.push("• Pullback entry plan unavailable on this scan.");
   }
-  lines.push("🎓 Calibrated rating (pullback): " + ratingText(sideRatings?.pullback));
+  lines.push(sideRatings?.pullback ? "🎓 Calibrated rating (pullback): " + ratingText(sideRatings.pullback) : "🎓 Calibrated rating (pullback): missing");
 
   const market = signal.marketEntry;
   lines.push("", "📍 MARKET ENTRY");
@@ -251,7 +251,8 @@ function entryPlanLines(signal: SignalSnapshot, ws2: Ws2Rated | null): string[] 
     lines.push("👉 Entry: " + formatPrice(signal.entry));
     lines.push("❌ Stop: " + formatPrice(signal.stop));
   }
-  lines.push("🎓 Calibrated rating (market): " + ratingText(sideRatings?.market));
+  lines.push(sideRatings?.market ? "🎓 Calibrated rating (market): " + ratingText(sideRatings.market) : "🎓 Calibrated rating (market): missing");
+  lines.push("", "⚙️ Management: take half at 1.5R and move the stop to entry; close the rest at 2R.");
 
   return lines;
 }
@@ -276,7 +277,9 @@ export function formatWs2ScannerTelegramLines(
           : "⚪";
 
   const lines: string[] = [
-    "🐋² WHALE SYSTEM 2 × BOMA SCANNER · " + coin + " · " + signal.side,
+    "🐋² WHALE SYSTEM 2 × BOMA SCANNER",
+    coin + " · " + signal.symbol,
+    sideEmoji + " " + signal.side,
     verdictEmoji + " WS2 VERDICT: " + assessment.label,
     "",
     "🧠 WHALE SYSTEM 2 ANALYSIS",
@@ -317,11 +320,6 @@ export function formatWs2ScannerTelegramLines(
     lines.push("• Read: " + assessment.headline);
   }
 
-  if (assessment.cautions.length) {
-    lines.push("", "🚩 CAUTIONS (signal sent with analysis — nothing blocked)");
-    for (const caution of assessment.cautions) lines.push("• " + caution);
-  }
-
   lines.push(
     "",
     sideEmoji + " SCANNER SETUP (" + signal.symbol + " · " + signal.side + ")",
@@ -350,7 +348,17 @@ export function formatWs2ScannerTelegramLines(
       "% ($" +
       Math.round(signal.riskAmount) +
       ")",
+    "",
+    "₿ BITCOIN",
     "₿ Scanner BTC read: " + signal.btcVerdict + " — " + signal.btcRelationship,
+  );
+
+  if (assessment.cautions.length) {
+    lines.push("", "🚩 CAUTIONS (signal sent with analysis — nothing blocked)");
+    for (const caution of assessment.cautions) lines.push("• " + caution);
+  }
+
+  lines.push(
     "",
     "🔗 Open in Whale System 2: " + cleanOrigin + "/whales-2?coin=" + coin,
     "🔗 Open in Scanner: " + cleanOrigin + "/?pair=" + signal.symbol,

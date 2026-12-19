@@ -187,7 +187,7 @@ async function defaultScanSignals(opts: {
 
 function reportLines(reading: Ws2Rated): string[] {
   try {
-    return [`Whale analysis report (scanner) — ${reading.symbol}: ${reading.status}`, ...ws2RatedLines(reading)];
+    return [`Whale analysis report (scanner) — ${reading.symbol}: ${reading.status}`, "", ...ws2RatedLines(reading)];
   } catch {
     return [`Whale analysis report (scanner) — ${reading.symbol}: ${reading.status}`, reading.headline ?? reading.status];
   }
