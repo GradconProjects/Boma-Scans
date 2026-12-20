@@ -1,3 +1,4 @@
+import { hasLoggedSignalEntry } from "@/app/lib/ws2/signal-entry";
 import { NextRequest, NextResponse } from "next/server";
 import { getOwnerUser } from "@/app/server/owner-auth";
 import { allEnteredTrades } from "@/app/server/ws2-trade-monitor";
@@ -9,7 +10,7 @@ const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"
 export async function GET(){
   if(!await getOwnerUser())return reply({error:"Sign in at /login."},401);
   const [entered,paper,signals,board]=await Promise.all([allEnteredTrades(),paperTrades(),ws2Log(),ws2Board()]);
-  return reply({entered,paper,signals,board:Object.values(board)});
+  return reply({entered,paper,signals:signals.filter(hasLoggedSignalEntry),board:Object.values(board).filter(row=>row.hasSignalEntry===true)});
 }
 export async function POST(request:NextRequest){
   if(!await getOwnerUser())return reply({error:"Sign in at /login."},401);

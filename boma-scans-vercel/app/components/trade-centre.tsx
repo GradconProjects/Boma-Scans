@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { hasLoggedSignalEntry, hasUsableEntryPlan } from "@/app/lib/ws2/signal-entry";
 import { useCallback, useEffect, useState } from "react";
 import type { EnteredTrade } from "@/app/lib/ws2/trade-monitor";
 import type { PaperTrade } from "@/app/lib/ws2/paper-trade";
@@ -7,7 +8,7 @@ import type { Ws2LogEntry } from "@/app/lib/ws2/outcomes";
 import { TRADE_STORAGE_KEY, parseStoredTrades, type TrackedTrade } from "@/app/lib/chatgpt-scanner/trade-manager";
 import { SIGNAL_STORAGE_KEY, parseSignalLedger, type SignalSnapshot } from "@/app/lib/chatgpt-scanner/signal-alerts";
 import { fmt } from "@/app/lib/ws2/engine";
-type Board={symbol:string;coin:string;side:string|null;status:string;at:number;price:number|null};
+type Board={setupType?:string;hasSignalEntry?:boolean;symbol:string;coin:string;side:string|null;status:string;at:number;price:number|null};
 type Data={entered:EnteredTrade[];paper:PaperTrade[];signals:Ws2LogEntry[];board:Board[]};
 const tabs=["signals","monitored","entered","paper"] as const;
 type Tab=typeof tabs[number];
@@ -36,9 +37,9 @@ export function TradeCentre(){
   const entered=data?.entered??[], monitored=entered.filter(t=>["ACTIVE","REVIEW"].includes(t.status)),paper=data?.paper??[];
   const filter=(symbol:string)=>symbol.toUpperCase().includes(query.trim().toUpperCase().replace("/",""));
   const signals=[
-    ...(data?.signals??[]).map(s=>({id:"whale:"+s.id,symbol:s.symbol,side:s.side,status:s.status,at:s.at,entry:s.plan?.entry,source:"Whale analysis",note:"Saved signal; not an entered position"})),
-    ...(data?.board??[]).filter(b=>!(data?.signals??[]).some(s=>s.symbol===b.symbol&&s.at>=b.at)).map(b=>({id:"board:"+b.symbol,symbol:b.symbol,side:b.side,status:b.status,at:b.at,entry:b.price??undefined,source:"Latest whale reading",note:"Quote at analysis, not an entry fill"})),
-    ...localSignals.map(s=>({id:"scanner:"+s.id,symbol:s.symbol,side:s.side,status:s.withdrawnAt?"WITHDRAWN":s.expiresAt<Date.now()?"EXPIRED":"SCANNER SIGNAL",at:s.createdAt,entry:s.entry,source:"Scanner · this device",note:"Saved signal; not an entered position"})),
+    ...(data?.signals??[]).filter(hasLoggedSignalEntry).map(s=>({id:"whale:"+s.id,symbol:s.symbol,side:s.side,status:s.status,at:s.at,entry:s.plan?.entry,source:"Whale analysis",setupType:s.setup?.type??"UNCLASSIFIED / LEGACY",note:"Saved signal; not an entered position"})),
+    ...(data?.board??[]).filter(b=>b.hasSignalEntry===true).filter(b=>!(data?.signals??[]).some(s=>s.symbol===b.symbol&&s.at>=b.at)).map(b=>({id:"board:"+b.symbol,symbol:b.symbol,side:b.side,status:b.status,at:b.at,entry:b.price??undefined,source:"Latest whale reading",setupType:b.setupType??"UNCLASSIFIED / LEGACY",note:"Quote at analysis, not an entry fill"})),
+    ...localSignals.filter(s=>hasUsableEntryPlan(s.side,{entry:s.entry,entryLow:s.entryLow,entryHigh:s.entryHigh,stop:s.stop,targets:s.targets})).map(s=>({id:"scanner:"+s.id,symbol:s.symbol,side:s.side,status:s.withdrawnAt?"WITHDRAWN":s.expiresAt<Date.now()?"EXPIRED":"SCANNER SIGNAL",at:s.createdAt,entry:s.entry,source:"Scanner · this device",setupType:s.setupType,note:"Saved signal; not an entered position"})),
   ].sort((a,b)=>b.at-a.at);
   const scored=paper.filter(t=>t.status==="CLOSED"),net=scored.reduce((n,t)=>n+t.grossPnl-t.fees,0),wins=scored.filter(t=>t.grossPnl-t.fees>0).length;
   return <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 pb-24 text-slate-100">
@@ -54,9 +55,9 @@ export function TradeCentre(){
     <div className="flex flex-wrap gap-3"><label className="text-sm">Find pair <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="e.g. SOLUSDT" className="ml-2 rounded-lg border border-white/20 bg-slate-950 px-3 py-2"/></label>
       <button type="button" onClick={()=>void load()} className="rounded-lg border border-white/20 px-3 py-2 text-sm">Refresh lists</button></div>
     {error&&<p role="alert" className="rounded-xl border border-amber-300/30 p-3 text-amber-100">{error} <Link href="/login" className="underline">Sign in</Link></p>}
-    {tab==="signals"&&<><p className="text-xs text-slate-400">Includes retained whale history (up to 800 saved readings), latest whale-board rows and saved scanner signals on this device. Waiting and non-entry verdicts remain visible.</p>
+    {tab==="signals"&&<><p className="text-xs text-slate-400">Includes retained whale history (up to 800 saved readings), latest whale-board rows and saved scanner signals on this device. Only readings with usable entry, stop and target levels are shown; valid waiting setups remain visible.</p>
       <div className="space-y-2">{signals.filter(s=>filter(s.symbol)).map(s=><article key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 p-4">
-        <div><p className="font-bold">{s.symbol} · {s.side??"NO DIRECTION"} · {s.status}</p><p className="mt-1 text-xs text-slate-400">{s.source} · {time(s.at)} · {s.note}</p>{s.entry&&<p className="mt-1 font-mono text-sm">Reference {fmt(s.entry)}</p>}</div>
+        <div><p className="mb-1 text-sm font-black tracking-wide text-cyan-200">{s.setupType}</p><p className="font-bold">{s.symbol} · {s.side??"NO DIRECTION"} · {s.status}</p><p className="mt-1 text-xs text-slate-400">{s.source} · {time(s.at)} · {s.note}</p>{s.entry&&<p className="mt-1 font-mono text-sm">Reference {fmt(s.entry)}</p>}</div>
         <Link href={"/whales-2?coin="+encodeURIComponent(s.symbol)} className="rounded-lg bg-cyan-300 px-3 py-2 text-sm font-bold text-slate-950">View plans / add monitor / paper</Link>
       </article>)}{!signals.length&&<p>No saved signals yet. Run a scan or analyse a pair.</p>}</div></>}
     {tab==="monitored"&&<><p className="text-xs text-slate-400">Remove stops alerts only. It preserves your entered-trade record and never closes an exchange position.</p>

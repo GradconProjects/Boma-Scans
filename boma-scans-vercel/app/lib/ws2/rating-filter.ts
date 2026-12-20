@@ -1,3 +1,4 @@
+import { hasSignalEntry } from "@/app/lib/ws2/signal-entry";
 import type { Side } from "@/app/lib/ws2/engine";
 import type { Rating, Ws2Rated } from "@/app/lib/ws2/rating";
 
@@ -102,7 +103,7 @@ export function filterByRating<T>(items: T[], ratingOf: (item: T) => Ws2Rated | 
 
 /** Rating controls stay available for viewing. They do not block Telegram delivery of whale reports. */
 export function shouldDeliverRatedReport(_source: Ws2Rated | RatedSnapshot, _sourceKind: "manual" | "automatic" | "scanner", _filter: RatingFilter): boolean {
-  return true;
+  return hasSignalEntry(_source);
 }
 
 export function ratingFilterLabel(filter: RatingFilter): string {
@@ -134,3 +135,4 @@ export function ratingFilterSummary(filter: RatingFilter): string {
   const delivery = "This minimum only changes which whale readings are shown. Scanner signals that Whale System 2 analyses are pushed to Telegram regardless of calibrated rating, including unrated reports.";
   return "🎓 CALIBRATED RATING FILTER\nShowing: " + ratingFilterLabel(chosen) + "\nDefault viewing minimum is 7/10 until you choose otherwise.\n\n" + delivery + "\n\nChoose a minimum from 1 to 10, or All ratings.";
 }
+

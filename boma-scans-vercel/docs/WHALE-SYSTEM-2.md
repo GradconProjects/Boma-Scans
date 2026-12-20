@@ -1,3 +1,5 @@
+> Current signal-delivery rule: exclude readings without a directional, usable entry zone, stop and targets. Valid waiting setups still qualify; this is not an ENTRY READY-only gate. Raw analysis history and existing entered/monitored/paper positions are preserved.
+
 # Whale System 2
 
 A separate system inside Boma Scans, added beside the Scanner, the original Whale system and Before Telegram. It reads their data and changes none of their logic.
@@ -244,7 +246,7 @@ The global header links to /trade-centre (All signals) and /trade-centre?tab=mon
 
 Remove from monitor changes ACTIVE/REVIEW to PAUSED and keeps the entered position's frozen plan, fill and milestone history. Add back restores its previous ACTIVE/REVIEW state; it starts a new observation window and does not back-alert the removed period. An explicitly CLOSED position cannot be silently restarted. Telegram supports equivalent remove/add-back commands, and the owner-only revision guards still apply. Neither action changes an exchange position.
 
-Telegram reports are compact: coin/direction/verdict/current price, independent pullback and market entry/stop/TP blocks, then percentage/R/close-allocation details, a short risk/liquidation check, missing-data warnings and the verdict. Ratings, historical statistics, score tables and extended explanations remain in the app. Completed non-entry analyses still send; monitor actions never override their verdict.
+Telegram reports are compact: coin/direction/verdict/current price, independent pullback and market entry/stop/TP blocks, then percentage/R/close-allocation details, a short risk/liquidation check, missing-data warnings and the verdict. Ratings, historical statistics, score tables and extended explanations remain in the app. Waiting analyses with usable entry plans still send; no-direction/no-plan/data-unavailable readings do not. Monitor actions never override the verdict.
 
 ## Paper forward tests
 
@@ -255,3 +257,10 @@ The existing monitor cron checks paper simulations independently of the Telegram
 Entry cards now show current quote and the percentage distance to the entry zone. Pullbacks are explicitly waiting plans, and a directional bias is labelled separately from a near-current entry. No directional scoring or signal thresholds were changed by this UI release.
 
 Manual monitoring and paper tests can explicitly select either LONG or SHORT scenario. The original analysis bias/verdict is retained, and opposite-side scenarios are visibly labelled counter-bias. Conditional market plans remain conditional; selecting them to record a manual fill never turns the analysis into ENTRY READY.
+
+
+## Signal classification and entry instructions
+
+The engine exposes the closed-hourly structure already used in scoring: CHoCH REVERSAL, BREAKOUT / BOS or LIQUIDITY SWEEP in the analysis direction. An extended/chasing setup without those events is labelled PULLBACK / RETEST (a waiting return towards EMA20). An unsupported or older classification is explicitly unclassified. These labels do not add score or authorise an entry.
+
+A prominent SIGNAL TYPE and HOW TO ENTER block appears in the app and Telegram: a pullback waits for the specified zone and the existing closed-15m confirmation (LONG: above EMA20 with higher/equal low; SHORT: below EMA20 with lower/equal high). Market plans remain inactive until ENTRY READY, and pending entries cancel if the stop trades first. No breakout or CHoCH is inferred from the opposite direction's event.

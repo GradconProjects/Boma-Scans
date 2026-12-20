@@ -13,6 +13,7 @@ function load(rel, mocks = {}) {
   return mod.exports;
 }
 const logic = load("app/lib/ws2/trade-monitor.ts");
+const entryGate = load("app/lib/ws2/signal-entry.ts");
 const now = Date.now(), minute = Math.ceil(now / 60000) * 60000;
 const levels = (entry, stop, prices) => ({ entry, stop, targets: prices.map((price, i) => ({ price, exitPct: [50,30,20][i] })), size:{qty:1,riskUsd:10} });
 const plan = { id: "a".repeat(24), symbol: "SOLUSDT", side: "LONG", at: now, plans: {
@@ -84,6 +85,7 @@ const records = {
   deliverEvents:async (_config,events)=>{ deliveries.push(...events); return {sent:deliveryFails ? 0 : events.length,errors:deliveryFails ? ["simulated failure"] : [],filtered:0,duplicates:[]}; },
 };
 const server = load("app/server/ws2-trade-monitor.ts",{
+  "@/app/lib/ws2/signal-entry":entryGate,
   "@/app/lib/ws2/engine":{fmt:String},
   "@/app/lib/ws2/trade-monitor":logic,
   "@/app/server/env":{env}, "@/app/server/owner-auth":{OWNER_ID:"owner"},
@@ -158,9 +160,10 @@ const paperServer=load("app/server/ws2-paper-trades.ts",{
  "@/app/lib/ws2/paper-trade":paperLogic,
 });
 const centreApi=load("app/api/trade-centre/route.ts",{
+ "@/app/lib/ws2/signal-entry":entryGate,
  "@/app/server/owner-auth":{getOwnerUser:async()=>user},
  "@/app/server/ws2-trade-monitor":server,"@/app/server/ws2-paper-trades":paperServer,
- "@/app/server/ws2/store":{ws2Log:async()=>[{id:"saved-signal",symbol:"SOLUSDT"}],ws2Board:async()=>({})},
+ "@/app/server/ws2/store":{ws2Log:async()=>[{id:"saved-signal",symbol:"SOLUSDT",side:"LONG",status:"AWAITING PULLBACK",plan:{entry:100,stop:90,targets:[110]}}],ws2Board:async()=>({})},
  "@/app/server/cron-schedule":{ensureSchedule:async()=>({ok:true})},
 });
 test("Paper API persists an isolated, idempotent virtual trade and protects list/actions",async()=>{
