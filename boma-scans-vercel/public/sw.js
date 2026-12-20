@@ -1,4 +1,4 @@
-const CACHE_NAME = "boma-scans-shell-v4-whale-logo";
+const CACHE_NAME = "boma-scans-shell-v5-main-scan-name";
 const APP_SHELL = ["/", "/favicon.svg", "/manifest.webmanifest", "/icons/boma-whale-v2-192.png"];
 
 self.addEventListener("install", (event) => {

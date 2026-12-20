@@ -20,7 +20,7 @@ export function formatWs2TelegramReport(r: Ws2Rated, _source?: "manual" | "autom
   const s = r.scores;
   const lead = r.calibration.lead;
   const lines: string[] = [
-    "🐋² WHALE SYSTEM 2",
+    "🐋² BOMA MAIN SCAN | WHALE SYSTEM 2",
     r.coin + " · " + r.symbol,
     "💹 Price: " + (r.price ? fmt(r.price) : "no price"),
     "🕒 " + melbourne(r.at),

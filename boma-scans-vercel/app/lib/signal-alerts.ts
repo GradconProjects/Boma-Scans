@@ -160,7 +160,7 @@ export function telegramSignalTextDetailed(item: SignalSnapshot, historical = fa
   const frame = item.executionPlan?.timeframe ?? STYLE_CONFIG[item.style].interval + "m";
   const status = historical ? notificationStatus(item, now) : "QUALIFIED · RECHECK LIVE BEFORE ENTRY";
   return [
-    "📡 BOMA SCANS",
+    "📡 BOMA MAIN SCAN",
     (item.side === "LONG" ? "🟢 LONG / BUY" : "🔴 SHORT / SELL") + "  •  #" + item.symbol + "  •  " + frame,
     "📍 ENTRY  " + formatPrice(item.entry),
     "🛑 STOP LOSS  " + formatPrice(item.stop),

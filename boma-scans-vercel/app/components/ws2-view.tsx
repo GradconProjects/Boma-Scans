@@ -220,7 +220,7 @@ export function Ws2View() {
   const saveRatingFilter = (next: RatingFilter) => void save({ ratingFilter: next.rating, ratingPlan: next.plan });
   const visibleBoard = overview ? filterByRating(overview.board, row => row, ratingFilter) : [];
   return <main className="mx-auto min-h-screen max-w-6xl px-4 pb-24 pt-6 text-slate-100">
-    <p className="text-xs font-bold uppercase tracking-widest text-fuchsia-200">Boma Scans · separate system</p>
+    <p className="text-xs font-bold uppercase tracking-widest text-fuchsia-200">Boma Main Scan · separate system</p>
     <h1 className="mt-1 text-3xl font-bold text-white">🐋² Whale System 2</h1>
     <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">A stricter second opinion. It scores direction, entry timing, exhaustion and data quality separately, and it is allowed to say <b>no trade</b>. It reads the same market and whale data as the other systems but changes nothing in them. It runs in shadow mode: every signal is logged and scored later, so its accuracy is measured before it is trusted.</p>
     <div className="mt-4 flex flex-wrap gap-2">{(["board", "analyse", "log", "method"] as const).map(t => <Button key={t} type="button" size="sm" variant={tab === t ? "default" : "outline"} onClick={() => setTab(t)} className="rounded-xl">{t === "board" ? "Market board" + (overview ? " · " + overview.board.length : "") : t === "analyse" ? "Analyse one coin" : t === "log" ? "Signal log & performance" + (overview ? " · " + overview.log.length : "") : "Data sources & method"}</Button>)}</div>
