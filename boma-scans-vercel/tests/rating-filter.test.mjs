@@ -140,7 +140,7 @@ test("Telegram keyboard offers every minimum, All ratings, and separate plan cho
   assert.ok(data.includes("rplan:market"));
   assert.match(filter.ratingFilterSummary({ rating: 7, plan: "either" }), /minimum 7\/10/);
   assert.match(filter.ratingFilterSummary({ rating: "ALL", plan: "either" }), /regardless of calibrated rating/);
-  assert.equal(filter.shouldDeliverRatedReport(reading({ side: null }), "scanner", { rating: 7, plan: "either" }), true);
+  assert.equal(filter.shouldDeliverRatedReport(reading({ side: null }), "scanner", { rating: 7, plan: "either" }), false);
 });
 
 test("scanner Telegram delivery sends analysed reports even when the saved minimum is 7/10", async () => {
@@ -168,21 +168,20 @@ test("scanner Telegram delivery sends analysed reports even when the saved minim
       return { sent: batch.length, errors: [], filtered: 0 };
     },
   });
-  assert.equal(result.sent, 3);
-  assert.equal(result.skipped, 0);
-  assert.deepEqual(events.map(event => event.symbol), ["SOLUSDT", "WIFUSDT", "BTCUSDT"]);
+  assert.equal(result.sent, 2);
+  assert.equal(result.skipped, 1);
+  assert.deepEqual(events.map(event => event.symbol), ["SOLUSDT", "WIFUSDT"]);
   const text = events[0].lines.join("\n");
   assert.match(text, /📍 PULLBACK ENTRY/);
   assert.match(text, /📍 MARKET ENTRY/);
   assert.doesNotMatch(text, /Calibrated rating/);
   assert.match(text, /AWAITING PULLBACK/);
   assert.match(events[1].lines.join("\n"), /WIF · WIFUSDT/);
-  assert.match(events[2].lines.join("\n"), /BTC · BTCUSDT/);
   assert.match(text, /⚠️ Missing data:/);
   assert.doesNotMatch(text, /WAIT FOR|MISSING DATA|Open in app|Whale analysis report/);
 });
 
-test("All ratings sends unrated completed analyses again", async () => {
+test("All ratings does not bypass missing signal entries", async () => {
   const events = [];
   const unrated = reading({ side: null, calibration: { ...reading().calibration, lead: null, ratings: { LONG: { pullback: null, market: null }, SHORT: { pullback: null, market: null } } } });
   const result = await delivery.sendWs2Analyses([unrated], "https://example.com", "scanner", {
@@ -196,8 +195,8 @@ test("All ratings sends unrated completed analyses again", async () => {
       return { sent: batch.length, errors: [], filtered: 0 };
     },
   });
-  assert.equal(result.sent, 1);
-  assert.equal(events.length, 1);
+  assert.equal(result.sent, 0);
+  assert.equal(events.length, 0);
 });
 
 test("formatted whale report keeps both plans, missing ratings, and emoji block headings", () => {
@@ -320,3 +319,18 @@ test("Telegram HTML separates entry cards and keeps price and sizing values read
   assert.doesNotMatch(html, /SUPPORTING ANALYSIS|Historical win rate|INDEPENDENT SCORES/);
 });
 
+
+test("Force send never bypasses the absence of a signal entry",async()=>{
+ let calls=0;
+ const result=await delivery.sendWs2Analyses([reading({side:null})],"https://example.com","manual",{
+  telegramConfig:async()=>({enabled:true,chatId:"TEST_ONLY"}),ws2RatedLines:()=>[],
+  deliverEvents:async()=>{calls++;return {sent:1,filtered:0,errors:[]};},
+ },{force:true});
+ assert.equal(calls,0);assert.equal(result.sent,0);assert.equal(result.skipped,1);assert.match(result.holds[0],/no usable signal entry/);
+});
+test("Signal type and how-to-enter are prominent before the two distinct plans",()=>{
+ const full=report.formatWs2TelegramReport(reading({setup:{type:"CHoCH REVERSAL",source:"Closed 1h structure",trigger:"A closed 15m candle above EMA20 with a higher/equal low."}})).join("\n");
+ assert.ok(full.indexOf("SIGNAL TYPE: CHoCH REVERSAL")<full.indexOf("PULLBACK ENTRY"));
+ assert.ok(full.indexOf("HOW TO ENTER")<full.indexOf("PULLBACK ENTRY"));
+ assert.match(full,/Market: only when ENTRY READY/);assert.match(full,/Cancel if its stop trades first/);assert.ok(full.length<3500);
+});

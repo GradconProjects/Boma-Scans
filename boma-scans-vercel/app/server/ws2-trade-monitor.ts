@@ -1,3 +1,4 @@
+import { hasSignalEntry } from "@/app/lib/ws2/signal-entry";
 import { createHash } from "node:crypto";
 import type { Ws2Result } from "@/app/lib/ws2/engine";
 import { fmt } from "@/app/lib/ws2/engine";
@@ -14,6 +15,7 @@ const key = (id: string) => "ws2-entered:" + id;
 function requireDatabase() { if (!env.DB) throw new Error("Trade monitoring needs the connected database to save trades across scheduled runs."); }
 
 export async function registerTradePlan(result: Ws2Result): Promise<string | null> {
+  if (!hasSignalEntry(result)) return null;
   const plans = result.side ? result.plans?.[result.side] ?? result.levels : result.levels;
   if (!result.side || ![plans.pullback, plans.market].some(p => p?.targets.length)) return null;
   requireDatabase();

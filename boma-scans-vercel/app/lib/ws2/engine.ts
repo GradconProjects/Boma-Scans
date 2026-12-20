@@ -1,3 +1,13 @@
+export type SignalSetup = { type: string; source: string; trigger: string };
+export function describeSignalSetup(side: "LONG"|"SHORT"|null, structure: {bos:string;choch:string;sweep:string}, location?:string): SignalSetup {
+  if(!side)return {type:"UNCLASSIFIED",source:"No directional signal",trigger:"No entry signal."};
+  const want=side==="LONG"?"BULLISH":"BEARISH";
+  const type=structure.choch===want?"CHoCH REVERSAL":structure.bos===want?"BREAKOUT / BOS":structure.sweep===want?"LIQUIDITY SWEEP":location==="EXTENDED"||location==="CHASING"?"PULLBACK / RETEST":"UNCLASSIFIED SETUP";
+  return {type,source:type==="PULLBACK / RETEST"?"Waiting return towards the 1h EMA20":"Closed 1h structure",
+    trigger:side==="LONG"?"A closed 15m candle above its EMA20 with a higher or equal low.":"A closed 15m candle below its EMA20 with a lower or equal high."};
+}
+
+
 /**
  * WHALE SYSTEM 2 — independent positioning, squeeze-lifecycle and entry-timing engine.
  *
@@ -52,7 +62,7 @@ export function strategyRiskUsd(settings: { equity: number; riskPct: number }) {
 }
 export type Ws2Result = {
   version: string; coin: string; symbol: string; at: number; price: number | null;
-  status: Ws2Status; side: Side | null; headline: string;
+  status: Ws2Status; side: Side | null; headline: string; setup?: SignalSetup;
   scores: { bullishBias: number; bearishBias: number; longEntry: number; shortEntry: number; longSqueeze: number; shortSqueeze: number; exhaustion: number; reliability: number; opportunity: number };
   scoreNote: string;
   components: Component[];
@@ -398,7 +408,7 @@ export function runWs2(input: Ws2Input, params: Ws2Params = { weights: WS2_WEIGH
     { q: "What should I wait for before entering?", a: status === "ENTRY READY" ? "Nothing more. Place the stop the moment you are filled." : activate[0] ?? "A clear direction." },
   ];
   return {
-    version: WS2_VERSION, coin: input.coin, symbol: input.symbol, at: input.at, price, status, side: lead, headline,
+    version: WS2_VERSION, coin: input.coin, symbol: input.symbol, at: input.at, price, status, side: lead, headline, setup: describeSignalSetup(lead, own, q?.located),
     scores: { bullishBias, bearishBias, longEntry: longQ.score, shortEntry: shortQ.score, longSqueeze: squeezeScore(true), shortSqueeze: squeezeScore(false), exhaustion, reliability, opportunity },
     scoreNote: "UNCALIBRATED HEURISTIC SCORES. They rank evidence; they are not probabilities of winning. Weights are provisional until the signal log has enough outcomes to test them.",
     components, squeeze: sq, exhaustion: { direction: moveDir, parts: exParts },

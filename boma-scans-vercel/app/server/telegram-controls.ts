@@ -1,3 +1,4 @@
+import { hasSignalEntry } from "@/app/lib/ws2/signal-entry";
 import { startTrade, closeTrade, tradeConfirmation, setTradeMonitoring, registerTradePlan, enteredButtons } from "@/app/server/ws2-trade-monitor";
 import { env } from "@/app/server/env";
 import {memory,recordKey} from "@/app/server/memory-store";
@@ -185,6 +186,7 @@ export async function handleCommand(userId:string,chatId:string,text:string,orig
   await send("🐋² Whale System 2 is reading "+coin+"…");
   const {analyseWs2}=await import("@/app/server/ws2/store");const {ws2RatedLines:ws2Lines}=await import("@/app/lib/ws2/calibrated");
   const {result}=await analyseWs2(coin);
+  if (!hasSignalEntry(result)) { await send(coin + ": no usable signal entry. Excluded from signal reports."); return; }
   const planId = await registerTradePlan(result).catch(() => null);
   await send(renderTelegramHtml([...ws2Lines(result),"🔗 Open in app: "+origin+"/whales-2?coin="+coin]),planId ? keyboardRows(enteredButtons(planId, result)) : true,true);return;
  }

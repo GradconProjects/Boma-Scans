@@ -135,6 +135,7 @@ function makeWs2(overrides = {}) {
         SHORT: { pullback: { rating: 8 }, market: { rating: 8 } },
       },
     },
+    plans: { LONG: {pullback:{entryLow:99,entryHigh:101,entry:100,stop:90,targets:[{price:110}],size:{riskUsd:40,qty:1,notional:100,margin:20,estLiquidation:80,liquidationSafe:true}},market:null}, SHORT:{pullback:{entryLow:99,entryHigh:101,entry:100,stop:110,targets:[{price:90}],size:{riskUsd:40,qty:1,notional:100,margin:20,estLiquidation:120,liquidationSafe:true}},market:null} },
     levels: { pullback: null, market: null },
     components: [],
     sizing: "Risk 0.5% of equity",
@@ -203,7 +204,7 @@ function seedSignalSet(records, signals, at = Date.now()) {
 
 test("bridge formats WS2 agreement, scanner entry/stop/targets, and WS2 link", () => {
   const sig = makeSignal();
-  const ws2 = makeWs2();
+  const ws2 = makeWs2({plans:undefined});
   const event = bridge.buildWs2ScannerEvent(sig, ws2, "https://boma-scans.vercel.app", NOW);
   const text = event.lines.join("\n");
 
@@ -357,7 +358,7 @@ test("automatic universe whale analysis is not sent to Telegram", async () => {
 });
 
 for (const source of ["manual", "scanner"]) {
-  test(source + " whale analysis sends every completed result with its real verdict", async () => {
+  test(source + " whale analysis sends usable entries including waiting setups and excludes no-entry readings", async () => {
     const events = [];
     const result = await whaleDelivery.sendWs2Analyses([
       makeWs2({ symbol: "AAAUSDT", coin: "AAA" }),
@@ -375,9 +376,9 @@ for (const source of ["manual", "scanner"]) {
         return { sent: batch.length, errors: [], filtered: 0 };
       },
     });
-    assert.equal(result.sent, 7);
-    assert.equal(result.skipped, 0);
-    assert.equal(events.length, 7);
+    assert.equal(result.sent, 3);
+    assert.equal(result.skipped, 4);
+    assert.equal(events.length, 3);
     for (const event of events) {
       assert.equal(policy.telegramDecision(event.key, { mode: "ENTRIES_ONLY", enteredCoins: [] }).send, true);
       assert.equal(event.buttons[0].data, "tradecentre");
@@ -385,14 +386,14 @@ for (const source of ["manual", "scanner"]) {
   });
 }
 
-test("non-entry whale readings are delivered as clearly labelled reports", async () => {
+test("no-entry whale readings are excluded even from manual delivery", async () => {
   const result = await whaleDelivery.sendWs2Analyses([makeWs2({ status: "NO TRADE" })], "https://example.com", "manual", {
     telegramConfig: async () => ({ enabled: true, chatId: "12345" }),
     loadRatingFilter: async () => ({ rating: "ALL", plan: "either" }),
     ws2RatedLines: reading => [reading.status],
     deliverEvents: async (_config, events) => { assert.match(events[0].lines.join("\n"), /NO TRADE/); return { sent: 1, filtered: 0, errors: [] }; },
   });
-  assert.equal(result.sent, 1); assert.equal(result.skipped, 0); assert.deepEqual(result.errors, []);
+  assert.equal(result.sent, 0); assert.equal(result.skipped, 1); assert.deepEqual(result.errors, []);
 });
 
 test("disabled Telegram and delivery errors are reported without losing the analysis", async () => {

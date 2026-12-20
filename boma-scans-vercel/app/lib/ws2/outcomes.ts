@@ -3,6 +3,7 @@ import type { Candle, Side, Ws2Status } from "@/app/lib/ws2/engine";
 /** One logged signal. The original record is never rewritten; only `outcome` is filled in once, later. */
 export type Ws2LogEntry = {
   id: string; at: number; version: string; coin: string; symbol: string; status: Ws2Status; side: Side | null; price: number | null;
+  setup?: { type: string; source: string; trigger: string };
   scores: Record<string, number>;
   plan: { entryLow: number; entryHigh: number; entry: number; stop: number; targets: number[]; exitShares?: number[]; stopToEntryAfterTp1?: boolean } | null;
   inputs: string[];
@@ -72,3 +73,4 @@ export function summarise(log: Ws2LogEntry[], days: number, now: number): Ws2Per
   const all = stat(scored); const judged = scored.filter(e => e.outcome!.directionRight !== null);
   return { window: days + " days", signals: inWindow.length, scored: scored.length, withPlan: scored.filter(e => e.plan).length, filled: all.filled, tp1BeforeStop: all.tp1, stops: all.stops, avgNetR: all.avgNetR, directionRight: judged.filter(e => e.outcome!.directionRight).length, directionJudged: judged.length, sample: all.filled < 30 ? "INSUFFICIENT SAMPLE" : all.filled < 100 ? "PRELIMINARY" : "USABLE", byStatus: Array.from(new Set(scored.map(e => e.status))).map(status => ({ status, ...stat(scored.filter(e => e.status === status)) })) };
 }
+

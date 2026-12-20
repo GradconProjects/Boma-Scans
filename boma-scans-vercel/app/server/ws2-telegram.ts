@@ -1,3 +1,4 @@
+import { hasSignalEntry } from "@/app/lib/ws2/signal-entry";
 import { registerTradePlan, enteredButtons } from "@/app/server/ws2-trade-monitor";
 import { ws2RatedLines } from "@/app/lib/ws2/calibrated";
 import type { Ws2Rated } from "@/app/lib/ws2/rating";
@@ -57,6 +58,7 @@ export async function sendWs2Analyses(
   const cooldown = source === "manual" || force ? {} : await (deps.loadCooldown ?? readCooldown)().catch(() => ({} as Record<string, number>));
   const holds: string[] = [];
   const entries = results.filter(result => {
+    if (!hasSignalEntry(result)) { holds.push(result.symbol + ": excluded — no usable signal entry, stop and targets."); return false; }
     if (source === "manual" || force) return true;
     const last = cooldown[result.symbol];
     if (typeof last === "number" && now - last < WS2_SCANNER_COOLDOWN_MS) {
