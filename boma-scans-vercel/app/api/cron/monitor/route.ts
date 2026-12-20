@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     error: error instanceof Error ? error.message : "Trade monitoring failed",
   }));
   const paper = await checkPaperTrades(6_000).catch(() => ({ error: "Paper monitoring failed" }));
-  const whaleQueue = await drainScannerWhaleQueue(request.nextUrl.origin, Math.max(0, 45_000 - (Date.now() - startedAt))).catch(error => ({
+  const whaleQueue = await drainScannerWhaleQueue(request.nextUrl.origin, Math.max(0, Math.min(25_000, 45_000 - (Date.now() - startedAt)))).catch(error => ({
     pending: -1, errors: [error instanceof Error ? error.message : "whale queue failed"],
   }));
   return NextResponse.json({ ok: true, polled, trades, paper, whaleQueue, ...(!config?.enabled ? { skipped: "Telegram not connected" } : {}) },
