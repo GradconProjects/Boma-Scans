@@ -236,3 +236,22 @@ Alerts cover halfway from recorded entry to TP1, the midpoint of each subsequent
 The owner can mark **I closed this trade** in Telegram or the monitored-trades list. Database revision guards prevent overlapping cron writes from resurrecting a closed trade; repeated entry taps return the original record. Original stops are never moved. Failed/unconfirmed Telegram delivery is exposed in the monitor list; existing delivery claims avoid retries that could duplicate uncertain sends. Monitor notifications use only the opted-in ws2:trade:<saved-trade-id>: policy prefix; older automatic alert families remain blocked.
 
 Pure crossing tests and Postgres-backed persistence/API tests use no network requests, real credentials, Telegram sends or production state changes.
+
+
+## Signals and trades centre
+
+The global header links to /trade-centre (All signals) and /trade-centre?tab=monitored. The page has separate lists for retained whale readings and scanner notifications, monitored whale entries, entered positions, and paper simulations. The existing scanner journal and notifications are read from this device without changing their storage format; they remain device-only and are labelled as such. Whale entries and paper trades are owner-scoped database records. All signals means the retained history available to the app, not an unlimited historical archive; the whale log retains 800 readings.
+
+Remove from monitor changes ACTIVE/REVIEW to PAUSED and keeps the entered position's frozen plan, fill and milestone history. Add back restores its previous ACTIVE/REVIEW state; it starts a new observation window and does not back-alert the removed period. An explicitly CLOSED position cannot be silently restarted. Telegram supports equivalent remove/add-back commands, and the owner-only revision guards still apply. Neither action changes an exchange position.
+
+Telegram reports are compact: coin/direction/verdict/current price, independent pullback and market entry/stop/TP blocks, then percentage/R/close-allocation details, a short risk/liquidation check, missing-data warnings and the verdict. Ratings, historical statistics, score tables and extended explanations remain in the app. Completed non-entry analyses still send; monitor actions never override their verdict.
+
+## Paper forward tests
+
+Paper trade buttons queue separate ws2-paper records and place no exchange orders. A simulated market entry uses the open of the first complete one-minute candle beginning after submission. Pullbacks wait for the saved zone; the conservative edge of that zone is the simulated fill. The stop takes precedence over targets in a candle, including the fill candle. The exact saved exit shares are preserved; market entry/stop/manual exit slippage and trading fees are modelled. Pullback and target limits use their specified model prices. Unfilled entries cancel after four hours; open simulations close after 24 hours. Missing history pauses a simulation for review and excludes it from completed results. Open/partial P&L is labelled model realised P&L; closed totals include fees and exclude funding, order-book depth and limit fill probability. These forward tests do not replace a historical backtest or prove profitability.
+
+The existing monitor cron checks paper simulations independently of the Telegram enabled flag, within a bounded request budget. Paper results stay in the app; no new automatic Telegram paper alerts are enabled. Tests use simulated candles and a local Postgres engine, never production records or live Telegram sends.
+
+Entry cards now show current quote and the percentage distance to the entry zone. Pullbacks are explicitly waiting plans, and a directional bias is labelled separately from a near-current entry. No directional scoring or signal thresholds were changed by this UI release.
+
+Manual monitoring and paper tests can explicitly select either LONG or SHORT scenario. The original analysis bias/verdict is retained, and opposite-side scenarios are visibly labelled counter-bias. Conditional market plans remain conditional; selecting them to record a manual fill never turns the analysis into ENTRY READY.

@@ -14,18 +14,19 @@ const key = (id: string) => "ws2-entered:" + id;
 function requireDatabase() { if (!env.DB) throw new Error("Trade monitoring needs the connected database to save trades across scheduled runs."); }
 
 export async function registerTradePlan(result: Ws2Result): Promise<string | null> {
-  if (!result.side || ![result.levels.pullback, result.levels.market].some(p => p?.targets.length)) return null;
+  const plans = result.side ? result.plans?.[result.side] ?? result.levels : result.levels;
+  if (!result.side || ![plans.pullback, plans.market].some(p => p?.targets.length)) return null;
   requireDatabase();
-  const data = { symbol: result.symbol, side: result.side, at: result.at, plans: result.levels };
+  const data = { symbol: result.symbol, side: result.side, at: result.at, plans };
   const id = createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 24);
   if (!await readOwnerRecord("ws2-plan:" + id)) await writeOwnerRecord("ws2-plan:" + id, JSON.stringify({ ...data, id }));
   return id;
 }
 export function enteredButtons(id: string, result: Ws2Result): TelegramButton[] {
-  return (["pullback", "market"] as const).filter(k => result.levels[k]?.targets.length).flatMap(k => [
-    { text: "✅ Entered " + k + " (plan price)", data: "ws2enter:" + id + ":" + (k === "pullback" ? "p" : "m") },
-    { text: "✏️ " + k + " actual fill", data: "ws2fill:" + id + ":" + (k === "pullback" ? "p" : "m") },
-  ]);
+  const plans = result.side ? result.plans?.[result.side] ?? result.levels : result.levels;
+  return (["pullback", "market"] as const).filter(k => plans[k]?.targets.length).map(k => ({
+    text: "🔔 Monitor " + k, data: "ws2fill:" + id + ":" + (k === "pullback" ? "p" : "m"),
+  }));
 }
 export async function monitoredTrades(): Promise<EnteredTrade[]> {
   if (!env.DB) return [];
@@ -33,6 +34,32 @@ export async function monitoredTrades(): Promise<EnteredTrade[]> {
     .bind(OWNER_ID, '%"status":"ACTIVE"%', '%"status":"REVIEW"%').all<{ payload: string }>();
   return rows.results.map(row => JSON.parse(row.payload) as EnteredTrade);
 }
+
+export async function allEnteredTrades(): Promise<EnteredTrade[]> {
+  if (!env.DB) return [];
+  const rows = await env.DB.prepare("SELECT payload FROM account_records WHERE user_id=? AND record_key LIKE 'ws2-entered:%' ORDER BY updated_at DESC").bind(OWNER_ID).all<{ payload: string }>();
+  return rows.results.map(row => JSON.parse(row.payload) as EnteredTrade);
+}
+export async function setTradeMonitoring(id: string, enabled: boolean): Promise<EnteredTrade> {
+  requireDatabase();
+  if (!validTradeId(id)) throw new Error("Unknown monitored trade.");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await env.DB!.prepare("SELECT payload,revision FROM account_records WHERE user_id=? AND record_key=?").bind(OWNER_ID,key(id)).first<{payload:string;revision:number}>();
+    if (!row) throw new Error("Trade not found.");
+    const trade = JSON.parse(row.payload) as EnteredTrade;
+    if (trade.status === "CLOSED") throw new Error("This trade was marked closed; analyse a new signal to record a new trade.");
+    if (enabled && trade.status !== "PAUSED" || !enabled && trade.status === "PAUSED") return trade;
+    if (enabled && (await monitoredTrades()).length >= 20) throw new Error("Remove a monitored pair before adding another (limit 20).");
+    const now = Date.now();
+    const next: EnteredTrade = enabled
+      ? { ...trade, status: trade.resumeStatus ?? "ACTIVE", checkedAt: now, monitorFrom: now, attemptedAt: now }
+      : { ...trade, resumeStatus: trade.status === "REVIEW" ? "REVIEW" : "ACTIVE", status: "PAUSED" };
+    const saved = await env.DB!.prepare("UPDATE account_records SET payload=?,revision=revision+1,updated_at=? WHERE user_id=? AND record_key=? AND revision=? RETURNING revision").bind(JSON.stringify(next),now,OWNER_ID,key(id),row.revision).first();
+    if (saved) return next;
+  }
+  throw new Error("Monitor changed during the update. Please try again.");
+}
+
 export async function startTrade(id: string, kind: "pullback" | "market", fill?: number): Promise<EnteredTrade> {
   requireDatabase();
   if (!validId(id) || !["pullback", "market"].includes(kind)) throw new Error("Unknown saved signal.");
@@ -73,7 +100,7 @@ export function tradeConfirmation(trade: EnteredTrade): string[] {
     "This records your manual entry only. No orders are placed, stops moved or exchange fills confirmed."];
 }
 
-async function freshWindow(trade: EnteredTrade): Promise<PriceWindow> {
+export async function freshWindow(trade: Pick<EnteredTrade, "symbol" | "checkedAt">): Promise<PriceWindow> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const data = Promise.all([marketRead({ kind: "ticker", symbol: trade.symbol }), bars(trade.symbol, "1", 1000)]);
   const [quote, candles] = await Promise.race([data, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Price check timed out; will retry next cycle.")), 8_000); })]).finally(() => clearTimeout(timer));
@@ -115,7 +142,7 @@ export async function checkMonitoredTrades(origin: string, budgetMs = 18_000) {
         ...evaluated.alerts.flatMap(a => [a.title + " · " + fmt(a.price), a.detail, ""]),
         ...(evaluated.trade.notice ? ["⚠️ " + evaluated.trade.notice, ""] : []),
         "These are observed price levels, not exchange fill confirmations. No order or stop was changed."],
-      buttons: [{ text: "✅ I closed this trade", data: "ws2close:" + current.id }],
+      buttons: [{ text: "Remove from monitor", data: "ws2pause:" + current.id }, { text: "I closed this trade", data: "ws2close:" + current.id }],
     }], origin).catch(error => ({ sent: 0, errors: [error instanceof Error ? error.message : "Telegram delivery failed"] }));
     stats.sent += delivered.sent; stats.errors.push(...delivered.errors);
     if (delivered.errors.length) {

@@ -4,9 +4,9 @@ export type TradePlan = { id: string; symbol: string; side: Side; at: number; pl
 export type EnteredTrade = {
   id: string; symbol: string; side: Side; kind: "pullback" | "market"; entry: number; stop: number;
   targets: Array<{ price: number; exitPct?: number }>; enteredAt: number; checkedAt: number; attemptedAt?: number;
-  status: "ACTIVE" | "REVIEW" | "CLOSED"; seen: string[]; lastPrice?: number; error?: string; deliveryError?: string; notice?: string;
+  status: "ACTIVE" | "REVIEW" | "PAUSED" | "CLOSED"; resumeStatus?: "ACTIVE" | "REVIEW"; monitorFrom?: number; seen: string[]; lastPrice?: number; error?: string; deliveryError?: string; notice?: string;
 };
-export type PriceWindow = { at: number; price: number; candles: Array<{ time: number; high: number; low: number }>; gap?: boolean };
+export type PriceWindow = { at: number; price: number; candles: Array<{ time: number; high: number; low: number; open?: number; close?: number }>; gap?: boolean };
 export type TradeAlert = { key: string; title: string; price: number; detail: string };
 
 export function enterPlan(plan: TradePlan, kind: "pullback" | "market", fill: number | undefined, now: number): EnteredTrade {
@@ -31,7 +31,7 @@ export function evaluateEnteredTrade(trade: EnteredTrade, window: PriceWindow, n
   if (!Number.isFinite(window.price) || window.price <= 0 || window.at < trade.checkedAt || Math.abs(now - window.at) > 60_000) {
     return { trade: { ...trade, error: "Fresh price unavailable. Monitoring will retry." }, alerts: [] };
   }
-  const candles = window.candles.filter(c => c.time >= trade.enteredAt && c.time >= Math.floor(trade.checkedAt / 60_000) * 60_000
+  const candles = window.candles.filter(c => c.time >= (trade.monitorFrom ?? trade.enteredAt) && c.time >= Math.floor(trade.checkedAt / 60_000) * 60_000
     && c.time + 60_000 <= window.at && Number.isFinite(c.high) && Number.isFinite(c.low) && c.low > 0 && c.high >= c.low);
   const high = Math.max(window.price, ...candles.map(c => c.high)), low = Math.min(window.price, ...candles.map(c => c.low));
   const dir = trade.side === "LONG" ? 1 : -1;

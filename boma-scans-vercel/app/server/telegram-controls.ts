@@ -1,4 +1,4 @@
-import { startTrade, closeTrade, tradeConfirmation, registerTradePlan, enteredButtons } from "@/app/server/ws2-trade-monitor";
+import { startTrade, closeTrade, tradeConfirmation, setTradeMonitoring, registerTradePlan, enteredButtons } from "@/app/server/ws2-trade-monitor";
 import { env } from "@/app/server/env";
 import {memory,recordKey} from "@/app/server/memory-store";
 import {telegramCall,telegramChunks} from "@/app/server/telegram";
@@ -63,12 +63,19 @@ export async function handleCommand(userId:string,chatId:string,text:string,orig
  const token=env.TELEGRAM_BOT_TOKEN!;
  const send=async(message:string,keyboard:boolean|Record<string,unknown>=false,html=false)=>{const chunks=telegramChunks(message);for(const [index,chunk] of chunks.entries())await telegramCall(token,"sendMessage",{chat_id:chatId,text:chunk,...(html?{parse_mode:"HTML"}:{}),...(keyboard&&index===chunks.length-1?{reply_markup:keyboard===true?menu(origin):keyboard}:{})});};
  const {command,args}=parseBotCommand(text);const settings=await workspace(userId);
+ if(command==="/tradecentre") { await send("📋 Signals, monitored pairs, entered pairs and paper trades: " + origin + "/trade-centre"); return; }
+ if(command==="/ws2pause" || command==="/ws2resume") {
+  try { const enabled=command==="/ws2resume";const trade=await setTradeMonitoring(args[0]??"",enabled);
+   await send(enabled ? "🔔 Monitor restored: " + trade.symbol + " (" + trade.status + ")." : "Removed from monitor: " + trade.symbol + ". Your entered-trade record is kept; your exchange position was not changed.",
+    keyboardRows([{text:enabled?"Remove from monitor":"Add back to monitor",data:(enabled?"ws2pause:":"ws2resume:")+trade.id}]));
+  } catch(error) {await send(error instanceof Error?error.message:"Could not update monitoring.");} return;
+ }
  if(command==="/ws2enter") {
   const [id, choice, rawFill] = args;
   try {
    if(!["p","m"].includes(choice)) throw new Error("Choose a pullback or market signal button.");
    const trade = await startTrade(id, choice==="p"?"pullback":"market", rawFill===undefined?undefined:Number(rawFill));
-   await send(renderTelegramHtml(tradeConfirmation(trade)), keyboardRows([{text:"✅ I closed this trade",data:"ws2close:"+trade.id}]), true);
+   await send(renderTelegramHtml(tradeConfirmation(trade)), keyboardRows([{text:"Remove from monitor",data:"ws2pause:"+trade.id},{text:"I closed this trade",data:"ws2close:"+trade.id}]), true);
   } catch(error) { await send(error instanceof Error?error.message:"Could not start monitoring."); }
   return;
  }

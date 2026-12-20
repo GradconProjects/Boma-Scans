@@ -156,8 +156,10 @@ test('WS2 Telegram callbacks preserve the exact plan choice and custom fill repl
    {update_id:4,callback_query:{id:'entry-click',data:'ws2enter:'+id+':m',from:{id:123456},message:{date:1,chat:{id:123456}}}},
    {update_id:5,message:{text:'101.25',date:Math.floor(Date.now()/1000),chat:{id:123456},from:{id:123456},reply_to_message:{text:'WS2 fill '+id+' p'}}},
    {update_id:6,callback_query:{id:'close-click',data:'ws2close:'+id+'m',from:{id:123456},message:{date:1,chat:{id:123456}}}},
+   {update_id:7,callback_query:{id:'pause-click',data:'ws2pause:'+id+'p',from:{id:123456},message:{date:1,chat:{id:123456}}}},
+   {update_id:8,callback_query:{id:'resume-click',data:'ws2resume:'+id+'p',from:{id:123456},message:{date:1,chat:{id:123456}}}},
   ]})});
   await pollMod.exports.POST(request('POST'));
-  assert.deepEqual(commands.slice(before).map(c=>c[2]),['/ws2enter '+id+' m','/ws2enter '+id+' p 101.25','/ws2close '+id+'m']);
+  assert.deepEqual(commands.slice(before).map(c=>c[2]),['/ws2enter '+id+' m','/ws2enter '+id+' p 101.25','/ws2close '+id+'m','/ws2pause '+id+'p','/ws2resume '+id+'p']);
  } finally {globalThis.fetch=original;}
 });
