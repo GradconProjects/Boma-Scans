@@ -11,16 +11,16 @@ export const metadata: Metadata = {
   title: "Boma Scans",
   description:
     "Real-time Bybit analysis, market scanning, medium-risk trade planning, and live position-management guidance.",
-  manifest: "/manifest.webmanifest",
+  manifest: "/manifest.webmanifest?v=whale-logo-v2",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
     title: "Boma Scans",
   },
   icons: {
-    icon: "/favicon.svg",
-    shortcut: "/favicon.svg",
-    apple: "/icons/boma-scans-192.png",
+    icon: "/icons/boma-whale-v2-32.png",
+    shortcut: "/icons/boma-whale-v2-32.png",
+    apple: "/icons/boma-whale-v2-180.png",
   },
 };
 
