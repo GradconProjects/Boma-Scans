@@ -22,7 +22,7 @@ export function OwnerBar({ initialSignedIn = false }: { initialSignedIn?: boolea
   }, []);
   return (
     <nav aria-label="Owner session" className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-300/20 bg-[#07131c] px-4 py-2 text-sm">
-      <span className="flex items-center gap-3"><Link href="/" aria-label="Boma Scans home" className="flex items-center gap-2 font-semibold text-cyan-100"><img src="/icons/boma-whale-v2-192.png" alt="" width={36} height={36} className="rounded-xl"/>Boma Scans</Link>{signedIn && <SystemSwitch/>}</span>
+      <span className="flex items-center gap-3"><Link href="/" aria-label="Boma Main Scan home" className="flex items-center gap-2 font-semibold text-cyan-100"><img src="/icons/boma-whale-v2-192.png" alt="" width={36} height={36} className="rounded-xl"/>Boma Main Scan</Link>{signedIn && <SystemSwitch/>}</span>
       <UpdateWatcher/>
       {signedIn && <WindowBanner compact/>}
       {signedIn ? (

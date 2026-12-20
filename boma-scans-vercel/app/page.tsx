@@ -1342,7 +1342,7 @@ export default function Home() {
   async function copyPlan() {
     if (entryMode === "MARKET") {
       const immediatePlan = [
-        "Boma Scans " + symbol + " " + intervalLabel,
+        "Boma Main Scan " + symbol + " " + intervalLabel,
         "ENTER NOW · " + currentEntryStatus + " · " + analysis.bias,
         "Current-entry quality: " + analysis.immediateEntry.score + "/100",
         "Reason: " + currentEntryStatusReason,
@@ -1394,7 +1394,7 @@ export default function Home() {
     }
     const planDecision = preferredDecisionLabel;
     const plan = [
-      "Boma Scans " + symbol + " " + intervalLabel,
+      "Boma Main Scan " + symbol + " " + intervalLabel,
       planDecision + " · score " + analysis.score + "/100",
       "Entry quality: " + analysis.entryGrade + " · " + analysis.entryQuality + "/100",
       "Setup type: " + analysis.setupType,
@@ -1544,7 +1544,7 @@ export default function Home() {
             </span>
             <div>
               <p className="text-base font-bold tracking-[-0.03em] text-white">
-                Boma Scans
+                Boma Main Scan
               </p>
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
                 v1.5 · Main version
@@ -1645,7 +1645,7 @@ export default function Home() {
           <div className="flex items-start gap-3">
             <Download className="mt-0.5 h-4 w-4 shrink-0 text-cyan-200" />
             <div>
-              <p className="text-sm font-semibold text-white">Install Boma Scans v1.5</p>
+              <p className="text-sm font-semibold text-white">Install Boma Main Scan v1.5</p>
               <p className="mt-1 text-xs leading-5 text-slate-400">
                 Use your browser menu or Share sheet and choose Install app or Add
                 to Home Screen. Live scans still require internet access.
@@ -2611,7 +2611,7 @@ export default function Home() {
           </span>
         </footer>
       </div>
-      <Sheet open={navOpen} onOpenChange={setNavOpen}><SheetContent side="left" className="w-72 border-white/10 bg-[#0a0b0f]"><SheetHeader><SheetTitle>Boma Scans</SheetTitle><SheetDescription>Your trading workspace</SheetDescription></SheetHeader><nav aria-label="Workspace navigation" className="space-y-2 px-4">{[["signals-center", "Signals", Radio], ["notifications", "Notifications", Bell], ["opportunities", "Scanner", Radar], ["chart-focus", "Chart focus", LineChart], ["trade-manager", "Trade manager", BriefcaseBusiness], ["shortlist", "Shortlist", Target], ["trade-journal", "Journal", BookOpen]].map(([id,label,Icon]) => { const NavIcon = Icon as typeof Radar; return <button key={String(id)} type="button" onClick={() => navigateSection(String(id))} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-slate-300 hover:bg-cyan-300/10 hover:text-cyan-200"><NavIcon className="h-4 w-4"/>{String(label)}</button>;})}</nav></SheetContent></Sheet>
+      <Sheet open={navOpen} onOpenChange={setNavOpen}><SheetContent side="left" className="w-72 border-white/10 bg-[#0a0b0f]"><SheetHeader><SheetTitle>Boma Main Scan</SheetTitle><SheetDescription>Your trading workspace</SheetDescription></SheetHeader><nav aria-label="Workspace navigation" className="space-y-2 px-4">{[["signals-center", "Signals", Radio], ["notifications", "Notifications", Bell], ["opportunities", "Scanner", Radar], ["chart-focus", "Chart focus", LineChart], ["trade-manager", "Trade manager", BriefcaseBusiness], ["shortlist", "Shortlist", Target], ["trade-journal", "Journal", BookOpen]].map(([id,label,Icon]) => { const NavIcon = Icon as typeof Radar; return <button key={String(id)} type="button" onClick={() => navigateSection(String(id))} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-slate-300 hover:bg-cyan-300/10 hover:text-cyan-200"><NavIcon className="h-4 w-4"/>{String(label)}</button>;})}</nav></SheetContent></Sheet>
       <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex justify-around border-t border-white/10 bg-[#0a0b0f]/95 px-3 py-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur md:hidden">{[["signals-center", "Signals", Radio], ["notifications", "Alerts", Bell], ["chart-focus", "Chart", LineChart], ["trade-manager", "Trades", BriefcaseBusiness]].map(([id,label,Icon]) => {const NavIcon = Icon as typeof Radar; return <button type="button" key={String(id)} onClick={() => navigateSection(String(id))} className="flex min-w-14 flex-col items-center gap-1 text-xs text-slate-400"><NavIcon className="h-5 w-5"/>{String(label)}</button>;})}</nav>
       <Dialog open={chartFullscreen} onOpenChange={setChartFullscreen}><DialogContent className="h-[95dvh] w-[98vw] max-w-none overflow-hidden border-white/10 bg-[#080d15] p-3 sm:max-w-none"><DialogTitle className="text-sm">{symbol} · {intervalLabel} chart</DialogTitle><DialogDescription className="text-xs text-slate-500">Zoom with the wheel or buttons; drag to pan. {entryMode === "MARKET" ? "Current-entry" : "Preferred"} levels.</DialogDescription><MarketChart candles={candles} analysis={analysis} symbol={symbol} intervalLabel={intervalLabel} loading={loading} style={style} entryMode={entryMode} currentEntryStatus={currentEntryStatus} preferredEntryReady={setupReady} fullscreen /></DialogContent></Dialog>
     </main>

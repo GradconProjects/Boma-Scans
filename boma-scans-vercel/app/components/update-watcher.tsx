@@ -29,5 +29,5 @@ export function UpdateWatcher() {
     return () => { stopped = true; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [pending]);
   if (!pending) return null;
-  return <div role="status" className="fixed inset-x-0 bottom-0 z-[100] bg-cyan-300 px-4 py-2 text-center text-sm font-semibold text-slate-950">A new version of Boma Scans is live. Reloading… <button type="button" onClick={() => window.location.reload()} className="ml-2 underline">Reload now</button></div>;
+  return <div role="status" className="fixed inset-x-0 bottom-0 z-[100] bg-cyan-300 px-4 py-2 text-center text-sm font-semibold text-slate-950">A new version of Boma Main Scan is live. Reloading… <button type="button" onClick={() => window.location.reload()} className="ml-2 underline">Reload now</button></div>;
 }

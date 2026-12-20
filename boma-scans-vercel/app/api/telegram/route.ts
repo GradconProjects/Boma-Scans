@@ -65,7 +65,7 @@ export async function POST(request:NextRequest) {
   try {
     if(body.action==="connect") {
       if(typeof body.chatId!=="string" || !/^-?\d{5,20}$/.test(body.chatId))return reply({error:"Enter your numeric Telegram chat ID."},400);
-      await telegramCall(env.TELEGRAM_BOT_TOKEN,"sendMessage",{chat_id:body.chatId,text:"✅ Boma Scans connected. Qualified scan alerts will include fixed entry, stop, five targets, technical reasoning and cancellation rules. Keep the scanner open for automatic delivery. No Bybit orders are placed."});
+      await telegramCall(env.TELEGRAM_BOT_TOKEN,"sendMessage",{chat_id:body.chatId,text:"✅ Boma Main Scan connected. Qualified scan alerts will include fixed entry, stop, five targets, technical reasoning and cancellation rules. Keep the scanner open for automatic delivery. No Bybit orders are placed."});
       const config={chatId:body.chatId,enabled:true};
       await writeRecord(user.userId,"telegram",JSON.stringify(config));
       return reply({message:env.DB?"Connected. Test message delivered.":"Connected. Test message delivered. No database is connected, so also set TELEGRAM_CHAT_ID="+body.chatId+" in Vercel to keep this after a restart.",enabled:true});

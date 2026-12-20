@@ -591,7 +591,7 @@ export function TradeManager({
       return;
     }
     if (leverage > 125) {
-      setManualError("Leverage cannot exceed 125×. Boma Scans uses a lower adaptive ceiling for managed risk.");
+      setManualError("Leverage cannot exceed 125×. Boma Main Scan uses a lower adaptive ceiling for managed risk.");
       return;
     }
     const validOrder =
@@ -696,7 +696,7 @@ export function TradeManager({
                   : "Start this as a paper trade?"}
               </AlertDialogTitle>
               <AlertDialogDescription className="leading-6 text-slate-400">
-                Boma Scans will record {analysis.bias.toLowerCase()} {symbol} at the live price,
+                Boma Main Scan will record {analysis.bias.toLowerCase()} {symbol} at the live price,
                 monitor it, and give management prompts. {marketEntryMode
                 ? "This uses a structural current-entry stop and close target map. "
                   : ""}This does not send an order to Bybit.
@@ -1221,7 +1221,7 @@ export function TradeManager({
             ) : null}
             {Number(manual.leverage) > ADAPTIVE_STYLE_MAX_LEVERAGE[manual.style] ? (
               <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-300/20 bg-amber-300/[0.05] p-3 text-xs leading-5 text-amber-100/75">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> This exceeds Boma Scans’ {ADAPTIVE_STYLE_MAX_LEVERAGE[manual.style]}× hard ceiling for {manual.style.toLowerCase()} trades. The manager will prioritize deleveraging and protecting the stop.
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /> This exceeds Boma Main Scan’ {ADAPTIVE_STYLE_MAX_LEVERAGE[manual.style]}× hard ceiling for {manual.style.toLowerCase()} trades. The manager will prioritize deleveraging and protecting the stop.
               </div>
             ) : null}
 

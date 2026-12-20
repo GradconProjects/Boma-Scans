@@ -159,7 +159,7 @@ export function telegramSignalText(item: SignalSnapshot, historical = false, now
   const stamp = melbourneStamp(item.createdAt);
   const status = historical ? notificationStatus(item, now) : "QUALIFIED SCAN · RECHECK LIVE CHART";
   return [
-    "📡 BOMA SCANS | TRADE SETUP",
+    "📡 BOMA MAIN SCAN | TRADE SETUP",
     (item.side === "LONG" ? "🟢 LONG" : "🔴 SHORT") + " • #" + item.symbol + " • Bybit USDT perpetual",
     "🔔 " + status,
     "",

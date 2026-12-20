@@ -48,7 +48,7 @@ export default function Login() {
   const input = "mt-2 w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono";
   return (
     <main className="mx-auto min-h-screen max-w-lg px-6 py-16 text-slate-100">
-      <Link href="/" className="text-cyan-200">← Boma Scans</Link>
+      <Link href="/" className="text-cyan-200">← Boma Main Scan</Link>
       <h1 className="mt-8 text-3xl font-semibold">Owner sign-in</h1>
       {state?.signedIn ? <>
         <p className="mt-3 leading-7 text-slate-400">You are signed in on this device. Your settings, journal and Telegram alerts follow this account.{state.source === "app" ? " The password was set from the app." : " The password is the BOMA_SYNC_SECRET variable from Vercel."}</p>

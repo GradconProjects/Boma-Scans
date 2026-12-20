@@ -8,14 +8,14 @@ import "./globals.css";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Boma Scans",
+  title: "Boma Main Scan",
   description:
     "Real-time Bybit analysis, market scanning, medium-risk trade planning, and live position-management guidance.",
-  manifest: "/manifest.webmanifest?v=whale-logo-v2",
+  manifest: "/manifest.webmanifest?v=boma-main-scan-v3",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Boma Scans",
+    title: "Boma Main Scan",
   },
   icons: {
     icon: "/icons/boma-whale-v2-32.png",
