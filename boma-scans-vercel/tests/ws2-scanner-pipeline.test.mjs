@@ -380,7 +380,7 @@ for (const source of ["manual", "scanner"]) {
     assert.equal(events.length, 7);
     for (const event of events) {
       assert.equal(policy.telegramDecision(event.key, { mode: "ENTRIES_ONLY", enteredCoins: [] }).send, true);
-      assert.equal(event.buttons[0].data, "rating");
+      assert.equal(event.buttons[0].data, "tradecentre");
     }
   });
 }

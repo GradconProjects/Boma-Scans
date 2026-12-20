@@ -272,7 +272,7 @@ export function renderTelegramHtml(lines: string[]) {
   const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   // Monospace the price part of a line (before the spaced figures), never percentages.
   const mono = (text: string) => { const [head, ...rest] = text.split("   "); return head.replace(/(?<![\w.])(\d+\.\d+|\d{2,})(?![\w.%])/g, "<code>$1</code>") + (rest.length ? "   " + rest.join("   ") : ""); };
-  const blockHeading = /^(?:🐋² |🧾 PLAN DETAILS|🟩 PULLBACK DETAILS|🟦 MARKET DETAILS|🛡 LIQUIDATION CHECK|🔬 SUPPORTING ANALYSIS|🧭 ANALYSIS VERDICT|🎓 CALIBRATED|🚩 FLAGS|📍 PULLBACK ENTRY|📍 MARKET ENTRY|🎯 TAKE-PROFIT LADDER|💼 POSITION SIZE|⚠️ LEVERAGE WARNING|📊 INDEPENDENT SCORES)/u;
+  const blockHeading = /^(?:📐 PLAN DETAILS|🐋² |🧾 PLAN DETAILS|🟩 PULLBACK DETAILS|🟦 MARKET DETAILS|🛡 LIQUIDATION CHECK|🔬 SUPPORTING ANALYSIS|🧭 ANALYSIS VERDICT|🎓 CALIBRATED|🚩 FLAGS|📍 PULLBACK ENTRY|📍 MARKET ENTRY|🎯 TAKE-PROFIT LADDER|💼 POSITION SIZE|⚠️ LEVERAGE WARNING|📊 INDEPENDENT SCORES)/u;
   const spaced: string[] = [];
   const isGroupStart = (line: string) => /^(📍 |👉 Entry|🎯 Target 1:|🎯 TARGETS|❌ StopLoss|❌ Stop:|🧭 |🔗 |✅ |⏳ |⛔ |⏸ |📄 |🗂️|➡️|🏁|🧠 |🐋 |🟢 IN TRADE|👀 MONITORED|📋 FORMING|🎓 |⚙️ |🚩 |💰 |📊 |🏦 |👥 |💸 |📈 |🔥 |₿ |⌛)/u.test(line);
   lines.forEach((line, index) => {

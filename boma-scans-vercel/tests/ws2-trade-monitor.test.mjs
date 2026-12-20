@@ -14,7 +14,7 @@ function load(rel, mocks = {}) {
 }
 const logic = load("app/lib/ws2/trade-monitor.ts");
 const now = Date.now(), minute = Math.ceil(now / 60000) * 60000;
-const levels = (entry, stop, prices) => ({ entry, stop, targets: prices.map((price, i) => ({ price, exitPct: [50,30,20][i] })) });
+const levels = (entry, stop, prices) => ({ entry, stop, targets: prices.map((price, i) => ({ price, exitPct: [50,30,20][i] })), size:{qty:1,riskUsd:10} });
 const plan = { id: "a".repeat(24), symbol: "SOLUSDT", side: "LONG", at: now, plans: {
   pullback: levels(100, 90, [110,120,130]), market: levels(105,95,[115,125,135]),
 } };
@@ -94,7 +94,7 @@ test("Postgres: saved-plan IDs, simultaneous taps, one-time alerts and close", a
   const signal = {...plan, at:Date.now(),levels:plan.plans};
   const id = await server.registerTradePlan(signal);
   const buttons = server.enteredButtons(id,signal);
-  assert.equal(buttons.length,4);
+  assert.equal(buttons.length,2);
   assert.ok(buttons.every(b=>Buffer.byteLength(b.data)<64));
   const [a,b] = await Promise.all([server.startTrade(id,"pullback",101),server.startTrade(id,"pullback",102)]);
   assert.equal(a.entry,b.entry);
@@ -110,6 +110,16 @@ test("Postgres: saved-plan IDs, simultaneous taps, one-time alerts and close", a
   assert.equal(deliveries.length,1); assert.equal((await server.monitoredTrades()).length,0);
   assert.equal((await server.startTrade(id,"pullback")).status,"CLOSED","old taps cannot resurrect a closed trade");
   assert.deepEqual(server.enteredButtons(id,{...signal,levels:{pullback:null,market:null}}),[]);
+});
+test("Pause and add-back preserve the entered record, levels and milestone history",async()=>{
+ const signal={...plan,at:Date.now(),levels:plan.plans}; const id=await server.registerTradePlan(signal);
+ const t=await server.startTrade(id,"pullback");
+ const removed=await server.setTradeMonitoring(t.id,false); assert.equal(removed.status,"PAUSED");
+ assert.ok((await server.allEnteredTrades()).some(x=>x.id===t.id));
+ assert.ok(!(await server.monitoredTrades()).some(x=>x.id===t.id));
+ const restored=await server.setTradeMonitoring(t.id,true); assert.equal(restored.status,"ACTIVE");
+ assert.deepEqual(restored.targets,t.targets); assert.deepEqual(restored.seen,t.seen);assert.equal(restored.entry,t.entry);
+ assert.ok(restored.monitorFrom>=t.enteredAt); await server.closeTrade(t.id);
 });
 const api = load("app/api/ws2/trades/route.ts",{
   "@/app/server/cron-schedule":{ensureSchedule:async()=>({ok:true})},
@@ -139,5 +149,33 @@ test("Monitoring refuses nonpersistent fallback rather than silently losing ente
   await assert.rejects(server.startTrade(plan.id,"pullback"),/connected database/);
   env.DB=DB;
 });
+
+const paperLogic=load("app/lib/ws2/paper-trade.ts");
+const paperServer=load("app/server/ws2-paper-trades.ts",{
+ "@/app/server/env":{env},"@/app/server/owner-auth":{OWNER_ID:"owner"},
+ "@/app/server/telegram-delivery":records,
+ "@/app/server/ws2-trade-monitor":{freshWindow:async()=>({at:Date.now(),price:100,candles:[]})},
+ "@/app/lib/ws2/paper-trade":paperLogic,
+});
+const centreApi=load("app/api/trade-centre/route.ts",{
+ "@/app/server/owner-auth":{getOwnerUser:async()=>user},
+ "@/app/server/ws2-trade-monitor":server,"@/app/server/ws2-paper-trades":paperServer,
+ "@/app/server/ws2/store":{ws2Log:async()=>[{id:"saved-signal",symbol:"SOLUSDT"}],ws2Board:async()=>({})},
+ "@/app/server/cron-schedule":{ensureSchedule:async()=>({ok:true})},
+});
+test("Paper API persists an isolated, idempotent virtual trade and protects list/actions",async()=>{
+ const signal={...plan,at:Date.now(),levels:plan.plans},id=await server.registerTradePlan(signal);
+ const before=(await server.allEnteredTrades()).length;
+ const created=await centreApi.POST(request({action:"paper-start",id,kind:"pullback"}));assert.equal(created.status,200);
+ const trade=(await created.json()).trade;assert.equal(trade.status,"WAITING");
+ await centreApi.POST(request({action:"paper-start",id,kind:"pullback"}));assert.equal((await paperServer.paperTrades()).length,1);
+ assert.equal((await server.allEnteredTrades()).length,before);
+ const lists=await (await centreApi.GET()).json();assert.ok(lists.signals.length);assert.equal(lists.paper.length,1);
+ assert.equal((await centreApi.POST(request({action:"paper-start",id,kind:"pullback"},"https://foreign.local"))).status,403);
+ assert.equal((await centreApi.POST(request({action:"paper-close",id:trade.id}))).status,200);
+ assert.equal((await paperServer.paperTrades())[0].status,"CANCELLED");
+ user=null;assert.equal((await centreApi.GET()).status,401);assert.equal((await centreApi.POST(request({action:"paper-close",id:trade.id}))).status,401);user={userId:"owner"};
+});
+
 test.after(async()=>pg.close());
 

@@ -174,11 +174,11 @@ test("scanner Telegram delivery sends analysed reports even when the saved minim
   const text = events[0].lines.join("\n");
   assert.match(text, /📍 PULLBACK ENTRY/);
   assert.match(text, /📍 MARKET ENTRY/);
-  assert.match(text, /Calibrated rating \(pullback\): 8\/10 · meets minimum 7\/10/);
-  assert.match(text, /Calibrated rating \(market\): 5\/10 · below minimum 7\/10 · not treated as passing/);
+  assert.doesNotMatch(text, /Calibrated rating/);
+  assert.match(text, /AWAITING PULLBACK/);
   assert.match(events[1].lines.join("\n"), /WIF · WIFUSDT/);
   assert.match(events[2].lines.join("\n"), /BTC · BTCUSDT/);
-  assert.match(text, /🚩 FLAGS · INFORMATION ONLY, NOTHING IS BLOCKED/);
+  assert.match(text, /⚠️ Missing data:/);
   assert.doesNotMatch(text, /WAIT FOR|MISSING DATA|Open in app|Whale analysis report/);
 });
 
@@ -223,22 +223,24 @@ test("formatted whale report keeps both plans, missing ratings, and emoji block 
   assert.match(missing, /Calibrated rating \(pullback\): missing/);
   assert.doesNotMatch(missing, /Model rating/);
   const full = report.formatWs2TelegramReport(reading(), "manual", { rating: 7, plan: "either" }).join("\n");
-  assert.match(full, /AWAITING PULLBACK · bias LONG/);
-  assert.match(full, /📝 What to do:/);
-  assert.match(full, /🎓 CALIBRATED RATING AND TRACK RECORD/);
-  assert.match(full, /📊 INDEPENDENT SCORES \(0–100 EACH\)/);
-  assert.match(full, /🟩 Bullish directional bias/);
-  assert.match(full, /🟪 Data reliability/);
+  assert.match(full, /AWAITING PULLBACK · LONG/);
+  assert.match(full, /📝 Wait for a pullback/);
+
+
+
+
   assert.match(full, /👉 Entry /);
   assert.match(full, /❌ Stop /);
   assert.match(full, /🎯 TP1 /);
-  assert.match(full, /💰 If it activates/);
+
   assert.doesNotMatch(full, /1\.5R · 1\.5R/);
   assert.doesNotMatch(full, /2R · 2R/);
   assert.match(full, /🎯 TP1 107\.500/);
   assert.match(full, /🎯 TP1 106\.000/);
   assert.match(full, /SOL · SOLUSDT/);
-  assert.match(full, /💰 Position size:/);
+  assert.ok(full.length < 3500, "compact signal stays within one Telegram-sized message");
+  assert.doesNotMatch(full,/Historical win rate|INDEPENDENT SCORES|Quantity:|Notional:/);
+
   for (const banned of ["WAIT FOR", "INVALID IF", "WHALES", "EXCHANGE TOP TRADERS", "RETAIL CROWD", "FUNDING", "OPEN INTEREST", "SQUEEZE", "BITCOIN", "IN PLAIN WORDS", "MISSING DATA", "Shadow mode", "Whale analysis report", "Both sides, for comparison", "Open in app"]) {
     assert.equal(full.includes(banned), false, banned);
   }
@@ -310,13 +312,11 @@ test("Telegram HTML separates entry cards and keeps price and sizing values read
   const html = renderTelegramHtml(report.formatWs2TelegramReport(reading(), "manual", { rating: 7, plan: "either" }));
   assert.match(html, /<b>📍 PULLBACK ENTRY \(LONG\)<\/b>/);
   assert.match(html, /<b>📍 MARKET ENTRY/);
-  assert.match(html, /<b>💼 POSITION SIZE/);
   assert.match(html, /<b>🎯 TAKE-PROFIT LADDER<\/b>/);
   assert.match(html, /<code>107\.500<\/code>/);
-  assert.match(html, /📦 Quantity: <code>8\.000<\/code>/);
   assert.ok(html.includes("\n\n"));
   assert.ok(html.indexOf("PULLBACK ENTRY") < html.indexOf("MARKET ENTRY"));
   assert.ok(html.indexOf("MARKET ENTRY") < html.indexOf("PLAN DETAILS"));
-  assert.ok(html.indexOf("PLAN DETAILS") < html.indexOf("SUPPORTING ANALYSIS"));
+  assert.doesNotMatch(html, /SUPPORTING ANALYSIS|Historical win rate|INDEPENDENT SCORES/);
 });
 

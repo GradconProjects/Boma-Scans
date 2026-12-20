@@ -25,16 +25,17 @@ function Bar({ label, value, tone, hint }: { label: string; value: number; tone:
 function Group({ icon, title, verdict, lines }: { icon: string; title: string; verdict: string; lines: string[] }) {
   return <div className="rounded-xl border border-white/[0.08] bg-slate-950/60 p-3"><p className="text-sm font-bold text-white">{icon} {title}</p><p className="mt-1 text-sm font-semibold text-violet-100">{verdict}</p><ul className="mt-2 space-y-1 text-xs leading-5 text-slate-300">{lines.map(l => <li key={l}>• {l}</li>)}</ul></div>;
 }
-function LevelsCard({ title, lv, side, note, rating, planId, kind }: { title: string; lv: Levels; side: string; note: string; rating?: number | null; planId?: string | null; kind: "pullback" | "market" }) {
+function LevelsCard({ title, lv, side, note, rating, planId, kind, currentPrice }: { title: string; lv: Levels; side: string; note: string; rating?: number | null; planId?: string | null; kind: "pullback" | "market"; currentPrice?: number | null }) {
   return <div className="rounded-2xl border border-cyan-300/20 bg-slate-950/70 p-4 leading-6">
     <h3 className="mb-4 text-base font-bold text-white">{title}</h3>
+    {!!lv.targets.length && <EnterTradeButton planId={planId} kind={kind} entry={lv.entry}/>}
+    <p className="my-3 text-sm text-amber-100">{currentPrice ? "Current " + fmt(currentPrice) + " · zone " + (currentPrice < lv.entryLow ? ((lv.entryLow/currentPrice-1)*100).toFixed(2)+"% above price" : currentPrice > lv.entryHigh ? ((1-lv.entryHigh/currentPrice)*100).toFixed(2)+"% below price" : "contains current price") : "Current price unavailable"}. {kind === "pullback" ? "Waiting plan; it is not a market entry now." : "Follow the analysis verdict before entering."}</p>
     <div className="space-y-3">
       <div className="rounded-xl border border-cyan-400/30 bg-cyan-400/10 p-3"><p className="text-xs font-bold text-cyan-200">👉 ENTRY ZONE</p><p className="mt-1 font-mono text-xl font-bold text-white">{fmt(lv.entryLow)} – {fmt(lv.entryHigh)}</p></div>
       <div className="rounded-xl border border-rose-400/30 bg-rose-400/10 p-3"><p className="text-xs font-bold text-rose-200">❌ STOP LOSS</p><p className="mt-1 font-mono text-xl font-bold text-white">{fmt(lv.stop)}</p></div>
       {lv.targets.map((target, i) => <div key={target.price} className="flex justify-between rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-3"><span className="font-bold text-emerald-200">🎯 TP{i + 1}</span><span className="font-mono text-xl font-bold text-white">{fmt(target.price)}</span></div>)}
       {!lv.targets.length && <p className="text-sm text-amber-200">No confirmed nearby targets. Wait; no ladder is invented.</p>}
     </div>
-    {!!lv.targets.length && <EnterTradeButton planId={planId} kind={kind} entry={lv.entry}/>}
     <div className="mt-5 space-y-3 border-t border-white/15 pt-4 text-xs text-slate-300">
       <p className="font-bold text-cyan-100">PLAN DETAILS</p><p>{note}</p><p>Reference entry: {fmt(lv.entry)}. Moves and R are gross, before fees; actual fills change them.</p>
       {lv.targets.map((target, i) => <p key={target.price}>TP{i + 1}: +{targetMovePct(side === "SHORT" ? "SHORT" : "LONG", lv.entry, target.price).toFixed(2)}% · {(Math.abs(target.price - lv.entry) / Math.abs(lv.entry - lv.stop)).toFixed(2)}R · close {target.exitPct?.toFixed(1) ?? "unspecified"}%<br/><span className="text-slate-400">{target.source}</span></p>)}
@@ -48,17 +49,25 @@ function LevelsCard({ title, lv, side, note, rating, planId, kind }: { title: st
   </div>;
 }
 
-function ResultView({ r, planId }: { r: Ws2Result; planId?: string | null }) {
+function ResultView({ r, planId, monitorIds }: { r: Ws2Result; planId?: string | null; monitorIds?: Record<string, string | null> }) {
+  const [viewSide, setViewSide] = useState<"LONG" | "SHORT">(r.side ?? "LONG");
+  useEffect(() => setViewSide(r.side ?? "LONG"), [r.at, r.side]);
+  const viewed = r.plans[viewSide];
+  const viewedId = monitorIds?.[viewSide] ?? (viewSide === r.side ? planId : null);
   const s = r.scores;
-  return <div className="space-y-3">
+  return <div id="ws2-entry-plans" className="scroll-mt-4 space-y-3">
     <div className={"rounded-2xl border-2 p-4 " + statusTone(r.status)}>
       <p className="text-xs font-bold uppercase tracking-widest opacity-80">{r.coin} · {r.symbol} · {r.price ? fmt(r.price) : "no price"} · {melbourne(r.at)}</p>
       <p className="mt-1 text-2xl font-black">{r.status}{r.side ? <span className={r.side === "LONG" ? " text-emerald-300" : " text-rose-300"}> · bias {r.side}</span> : ""}</p>
     </div>
-    {r.side && (r.levels.pullback || r.levels.market) && <div className="grid gap-3 lg:grid-cols-2">
-      {r.levels.pullback && <LevelsCard planId={planId} kind="pullback" title={"Pullback entry (" + r.side + ")"} lv={r.levels.pullback} side={r.side} rating={r.side ? r.calibration.ratings[r.side].pullback?.rating ?? null : null} note="Preferred: wait for price to come to you. Cancelled, with no loss recorded, if the stop level trades first."/>}
-      {r.levels.market && <LevelsCard planId={planId} kind="market" title={"Market entry now (" + r.side + ")"} lv={r.levels.market} side={r.side} rating={r.side ? r.calibration.ratings[r.side].market?.rating ?? null : null} note="Recalculated from the current price with its own stop and targets. Only for ENTRY READY."/>}
+    <div className="rounded-xl border border-white/15 p-3"><p className="text-sm text-slate-300">Choose the direction you actually entered, or want to paper-test. Analysis bias remains {r.side ?? "undecided"}.</p><div className="mt-2 flex gap-2">{(["LONG","SHORT"] as const).map(side => <button key={side} type="button" aria-pressed={viewSide === side} onClick={() => setViewSide(side)} className={"rounded-lg border px-4 py-2 font-bold " + (viewSide === side ? "border-cyan-300 bg-cyan-300/20 text-cyan-100" : "border-white/20 text-slate-400")}>{side} plans</button>)}</div>
+    {viewSide !== r.side && <p className="mt-2 text-sm text-amber-100">Counter-bias scenario for manual tracking / paper testing. This does not change or approve the analysis verdict.</p>}</div>
+    {(viewed.pullback || viewed.market) && <div className="grid gap-3 lg:grid-cols-2">
+      {viewed.pullback && <LevelsCard currentPrice={r.price} planId={viewedId} kind="pullback" title={"Pullback entry (" + viewSide + ")"} lv={viewed.pullback} side={viewSide} rating={r.calibration.ratings[viewSide].pullback?.rating ?? null} note="Waiting plan: cancel a pending entry if its stop trades first."/>}
+      {viewed.market && <LevelsCard currentPrice={r.price} planId={viewedId} kind="market" title={(viewSide === r.side && r.status === "ENTRY READY" ? "Market entry now (" : "Market scenario (") + viewSide + ")"} lv={viewed.market} side={viewSide} rating={r.calibration.ratings[viewSide].market?.rating ?? null} note="Scenario levels only. The analysis verdict and actual fills determine whether an entry is appropriate."/>}
     </div>}
+    {!viewed.pullback && !viewed.market && <p className="text-amber-100">No supported plan for this direction; no levels are invented.</p>}
+    <p className="text-sm text-amber-100">Directional bias is a broader market view. A waiting pullback plan does not rule out a short-term move in the opposite direction.</p>
     <h3 className="pt-3 text-sm font-bold tracking-wide text-cyan-100">SUPPORTING ANALYSIS</h3>
       <p className="mt-1 text-base font-semibold leading-6">✅ What to do: {r.headline}</p>
       <p className="mt-2 text-sm leading-6">💰 Position size: {r.sizing}</p>
@@ -197,6 +206,7 @@ function CalibrationReport({ cal }: { cal: Omit<Ws2Calibration, "pairStats"> }) 
 export function Ws2View() {
   const [tab, setTab] = useState<"board" | "analyse" | "log" | "method">("board");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [monitorIds, setMonitorIds] = useState<Record<string,string|null>>({});
   const [monitorId, setMonitorId] = useState<string | null>(null);
   const [telegramStatus, setTelegramStatus] = useState("");
   const [coin, setCoin] = useState(""); const [busy, setBusy] = useState(""); const [error, setError] = useState(""); const [result, setResult] = useState<Ws2Result | null>(null);
@@ -204,7 +214,7 @@ export function Ws2View() {
   const analyse = useCallback(async (c: string) => {
     const clean = c.trim(); if (!clean) return;
     setBusy(clean); setError(""); setTelegramStatus("");
-    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; monitorId?: string | null; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setMonitorId(d.monitorId ?? null); setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); void load(); } else setError(d.error ?? "Analysis failed."); }
+    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; monitorId?: string | null; monitorIds?: Record<string,string|null>; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setMonitorIds(d.monitorIds ?? {}); setMonitorId(d.monitorId ?? null); setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); window.setTimeout(() => document.getElementById("ws2-entry-plans")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); void load(); } else setError(d.error ?? "Analysis failed."); }
     catch { setError("Analysis failed."); } finally { setBusy(""); }
   }, [load]);
   useEffect(() => { void load(); const c = new URLSearchParams(window.location.search).get("coin"); if (c) { setCoin(c); void analyse(c); } }, [load, analyse]);
@@ -230,6 +240,7 @@ export function Ws2View() {
     {telegramStatus && <p role="status" className="mt-3 text-sm text-cyan-200">{telegramStatus}</p>}
     {error && <p className="mt-3 text-sm text-amber-200">{error}</p>}
 
+    <p className="mt-4 flex flex-wrap gap-2"><a href="/trade-centre?tab=signals" className="rounded-xl border border-cyan-300/30 px-4 py-3 text-sm font-bold">📋 All signals</a><a href="/trade-centre?tab=monitored" className="rounded-xl bg-emerald-400 px-4 py-3 text-sm font-bold text-slate-950">🔔 Monitor / I entered a trade</a><a href="/trade-centre?tab=entered" className="rounded-xl border border-cyan-300/30 px-4 py-3 text-sm font-bold">Entered pairs</a><a href="/trade-centre?tab=paper" className="rounded-xl border border-violet-300/30 px-4 py-3 text-sm font-bold">🧪 Paper trades</a></p>
     <MonitoredTrades/>
     {tab === "board" && <section className="mt-4 space-y-3">
       <p className="text-sm leading-6 text-slate-300">Every coin System 2 has read in the last 24 hours, best opportunity first. The automatic scan covers your watchlist every 15 minutes and rotates through the {st?.universe || "watchlist-only"}{st?.universe ? " most-traded Bybit pairs" : ""}, about once an hour. Most rows will say wait or no trade; that is the system working.</p>
@@ -272,7 +283,7 @@ export function Ws2View() {
           <span className="text-slate-500">Scheduler: {overview?.schedule ? (overview.schedule.ok ? "running" : "not registered" + (overview.schedule.error ? " (" + overview.schedule.error + ")" : "")) : "not available here"}</span>
         </div>
       </div>}
-      {result ? <ResultView r={result} planId={monitorId}/> : <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">Type a coin and press Analyse. Nothing is traded; this system only analyses and records.</p>}
+      {result ? <ResultView r={result} planId={monitorId} monitorIds={monitorIds}/> : <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">Type a coin and press Analyse. Nothing is traded; this system only analyses and records.</p>}
     </section>}
 
     {tab === "log" && overview && <section className="mt-4 space-y-4">

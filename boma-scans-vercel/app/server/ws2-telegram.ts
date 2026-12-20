@@ -79,7 +79,7 @@ export async function sendWs2Analyses(
         : `ws2:analysis:${result.symbol}:${Math.floor(now / WS2_SCANNER_COOLDOWN_MS)}`,
       symbol: result.symbol,
       lines: deps.ws2RatedLines(result, filter),
-      buttons: [...(id ? enteredButtons(id, result) : []), { text: "🎓 Calibrated rating", data: "rating" }],
+      buttons: [...(id ? enteredButtons(id, result) : []), { text: "📋 Signals & trades", data: "tradecentre" }],
     }); }));
     const delivered = await deps.deliverEvents(config, events, origin);
     const duplicates = delivered.duplicates ?? [];
