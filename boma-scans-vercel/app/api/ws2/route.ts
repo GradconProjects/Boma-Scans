@@ -33,7 +33,15 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({})) as { action?: string; coin?: string; watch?: string[]; alerts?: boolean; universe?: number; equity?: number; riskPct?: number; leverage?: number; ratingFilter?: string | number; ratingPlan?: string; limitTelegramByRating?: boolean };
   if (body.action === "analyse") {
     const coin = String(body.coin ?? "").replace(/[^A-Za-z0-9]/g, ""); if (!coin) return reply({ error: "Which coin?" }, 400);
-    try { const { result } = await analyseWs2(coin); const telegram = await sendWs2Analyses([result], request.nextUrl.origin, "manual"); const eligible = hasSignalEntry(result); const monitorId = eligible ? await registerTradePlan(result).catch(() => null) : null; const monitorIds: Record<string, string | null> = {}; for (const side of (eligible ? ["LONG", "SHORT"] as const : [])) monitorIds[side] = side === result.side ? monitorId : await registerTradePlan({ ...result, side, levels: result.plans[side] }).catch(() => null); return reply({ result, telegram, monitorId, monitorIds }); } catch (error) { return reply({ error: error instanceof Error ? error.message : "Analysis failed." }, 502); }
+    try { const { result } = await analyseWs2(coin); const telegram = await sendWs2Analyses([result], request.nextUrl.origin, "manual"); const eligible = hasSignalEntry(result); const monitorErrors: string[] = [];
+      const savePlan = async (signal: typeof result) => {
+        try { return await registerTradePlan(signal); }
+        catch { monitorErrors.push("Could not save the " + signal.side + " monitor plan. Check the database connection and analyse again; no monitor has been started."); return null; }
+      };
+      const monitorId = eligible ? await savePlan(result) : null;
+      const monitorIds: Record<string, string | null> = {};
+      for (const side of (eligible ? ["LONG", "SHORT"] as const : [])) monitorIds[side] = side === result.side ? monitorId : await savePlan({ ...result, side, levels: result.plans[side] });
+      return reply({ result, telegram, monitorId, monitorIds, monitorErrors }); } catch (error) { return reply({ error: error instanceof Error ? error.message : "Analysis failed." }, 502); }
   }
   if (body.action === "settings") return reply({ settings: await saveWs2Settings({ ...body, ratingFilter: body.ratingFilter as RatingChoice | undefined, ratingPlan: body.ratingPlan as RatingPlan | undefined } as Partial<Ws2Settings>) });
   return reply({ error: "Unknown action." }, 400);

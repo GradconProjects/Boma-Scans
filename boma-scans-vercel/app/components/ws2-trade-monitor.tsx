@@ -39,16 +39,18 @@ export function EnterTradeButton({ planId, kind, entry }: { planId?: string | nu
     <button type="button" disabled={!planId || busy} onClick={() => void paper()} className="w-full rounded-xl border border-violet-300/50 bg-violet-300/10 px-3 py-3 text-sm font-bold text-violet-100">🧪 Paper trade this plan</button>
     {paperMessage && <p role="status" className="text-xs text-violet-100">{paperMessage} <a href="/trade-centre?tab=paper" className="underline">View paper trades</a></p>}
     <p className="text-xs leading-5 text-slate-400">{planId ? "Starts now using this plan's fixed stop and targets. Halfway and level-touch alerts go to connected Telegram. No orders are placed." : "Run a fresh analysis to enable saved-plan monitoring. A connected database is required."}</p>
-    {message && <p role="status" className="text-xs leading-5 text-cyan-100">{message}</p>}
+    {message && <p role="status" className="text-xs leading-5 text-cyan-100">{message} <a href="/trade-centre?tab=monitored" className="font-bold underline">View monitored pairs →</a></p>}
   </div>;
 }
 export function MonitoredTrades() {
+  const [loaded, setLoaded] = useState(false), [needsLogin, setNeedsLogin] = useState(false);
   const [trades, setTrades] = useState<EnteredTrade[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState("");
   const load = useCallback(async () => {
     try {
       const response = await fetch("/api/ws2/trades", { cache: "no-store" }), data = await response.json();
+      setNeedsLogin(response.status === 401);
       if (!response.ok) throw new Error(data.error || "Monitor list unavailable.");
-      setTrades(data.trades); setError("");
+      setTrades(data.entered.filter((t: EnteredTrade) => t.status !== "CLOSED")); setLoaded(true); setError("");
     } catch (error) { setError(error instanceof Error ? error.message : "Monitor list unavailable."); }
   }, []);
   useEffect(() => {
@@ -59,7 +61,7 @@ export function MonitoredTrades() {
   async function close(id: string) {
     setBusy(id);
     try {
-      const response = await fetch("/api/ws2/trades", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "pause", id }) });
+      const response = await fetch("/api/ws2/trades", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: trades.find(t => t.id === id)?.status === "PAUSED" ? "resume" : "pause", id }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not remove from monitor.");
       await load();
     } catch (error) { setError(error instanceof Error ? error.message : "Could not remove from monitor."); }
@@ -69,15 +71,16 @@ export function MonitoredTrades() {
     <h2 className="font-bold text-cyan-100">🔔 My monitored trades</h2>
     <a href="/trade-centre?tab=monitored" className="inline-block rounded-xl bg-emerald-400 px-4 py-3 text-sm font-bold text-slate-950">Add / remove monitored pairs</a>
     <p className="text-xs leading-5 text-slate-400">Mark a pullback or market plan as entered above. Telegram checks normally run every 5 minutes, with recent closed one-minute candles checked for missed touches. This is a journal and alert service; fills and exits must be confirmed on your exchange.</p>
-    {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
-    {!trades.length && <p className="text-sm text-slate-400">No entered trades are being monitored.</p>}
-    {trades.map(t => <article key={t.id} className="space-y-2 rounded-xl border border-white/10 p-3 text-sm">
-      <p className="font-bold text-white">{t.symbol} · {t.side} · {t.kind.toUpperCase()} <span className="text-cyan-200">{t.status === "REVIEW" ? "Check position · monitor paused" : "Monitoring"}</span></p>
+    {error && <p role="alert" className="text-sm text-rose-200">{error} {needsLogin && <a href="/login" className="underline">Sign in to view saved monitors</a>}</p>}
+    {!loaded && !error && <p role="status" className="text-sm text-slate-400">Loading saved monitors…</p>}
+    {loaded && !error && !trades.length && <p className="text-sm text-slate-400">No entered trades are being monitored.</p>}
+    {!needsLogin && trades.map(t => <article key={t.id} className="space-y-2 rounded-xl border border-white/10 p-3 text-sm">
+      <p className="font-bold text-white">{t.symbol} · {t.side} · {t.kind.toUpperCase()} <span className="text-cyan-200">{t.status === "REVIEW" ? "Check position · monitor paused" : t.status === "PAUSED" ? "Paused · alerts off" : "Monitoring · alerts active"}</span></p>
       <p className="font-mono text-slate-200">Entry {fmt(t.entry)} · Stop {fmt(t.stop)}{t.lastPrice ? " · Last " + fmt(t.lastPrice) : ""}</p>
       <p className="text-xs text-emerald-200">{t.targets.map((v, i) => "TP" + (i + 1) + " " + fmt(v.price)).join(" · ")}</p>
       <p className="text-xs text-slate-400">{t.checkedAt === t.enteredAt ? "Waiting for first scheduled check" : "Checked " + new Date(t.checkedAt).toLocaleString("en-AU")} · {t.seen.length} price milestones observed</p>
-      {(t.error || t.deliveryError || t.notice) && <p className="text-xs text-amber-200">{t.error || t.deliveryError || t.notice}</p>}
-      <button type="button" disabled={busy === t.id} onClick={() => void close(t.id)} className="rounded-lg border border-white/20 px-3 py-2 text-xs text-white">{busy === t.id ? "Saving…" : "Remove from monitor"}</button>
+      {(t.error || t.deliveryError || t.notice) && <p className="text-xs text-amber-200">{[t.error, t.deliveryError, t.notice].filter(Boolean).join(" · ")}</p>}
+      <button type="button" disabled={busy === t.id} onClick={() => void close(t.id)} className="rounded-lg border border-white/20 px-3 py-2 text-xs text-white">{busy === t.id ? "Saving…" : t.status === "PAUSED" ? "Add back to monitor" : "Remove from monitor"}</button>
     </article>)}
   </section>;
 }
