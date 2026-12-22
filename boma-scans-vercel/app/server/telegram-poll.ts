@@ -55,7 +55,9 @@ export async function pollTelegram(userId: string, chatId: string, origin: strin
       else if (whalePrompt && text && !text.startsWith("/")) text = "/wentered " + whalePrompt[1] + " " + whalePrompt[2] + " " + text.trim();
       else if (prompt && text && !text.startsWith("/")) text = "/entered " + prompt[1] + " " + text.trim();
       if (callback) {
-        await telegramCall(token, "answerCallbackQuery", { callback_query_id: callback.id });
+        // Scheduled polling can outlive Telegram's short callback acknowledgement
+        // window. An expired spinner must not discard an already claimed action.
+        await telegramCall(token, "answerCallbackQuery", { callback_query_id: callback.id }).catch(() => undefined);
         const [action, value, extra] = String(callback.data ?? "").split(":");
         if (action === "ws2fill" && /^[a-f0-9]{24}$/.test(value) && ["p","m"].includes(extra)) { await telegramCall(token, "sendMessage", { chat_id: chatId, text: "WS2 fill " + value + " " + extra + "\nReply with your actual entry price (numbers only). Monitoring starts when this reply is processed.", reply_markup: { force_reply: true, input_field_placeholder: "Actual entry price" } }); continue; }
         if (action === "wenterat" && value) { await telegramCall(token, "sendMessage", { chat_id: chatId, text: "✏️ Reply to this message with your fill price for your " + value + " " + (extra === "SHORT" ? "SHORT" : "LONG") + " whale trade (numbers only).", reply_markup: { force_reply: true, input_field_placeholder: "fill price" } }); continue; }

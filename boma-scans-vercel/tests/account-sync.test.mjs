@@ -108,14 +108,14 @@ test('Monitored-pair and trade follow-ups are pushed to Telegram once per key',a
 });
 sqlite.exec(readFileSync(new URL('../drizzle/0002_sour_bloodscream.sql',import.meta.url),'utf8'));
 const pollFile=fileURLToPath(new URL('../app/api/telegram/poll/route.ts',import.meta.url));
-const pollMod=new Module(pollFile);const commands=[];
+const pollMod=new Module(pollFile);const commands=[];let rejectAcknowledgement=false;const pollCalls=[];
 pollMod.require=spec=>{
  if(spec==='@/app/server/env')return {env};
  if(spec==='@/app/server/memory-store')return memoryMod.exports;
  if(spec==='@/app/server/owner-auth')return {getOwnerUser:async()=>user};
  if(spec==='@/app/server/telegram-controls')return {handleCommand:async(...args)=>commands.push(args)};
  if(spec==='@/app/server/telegram-poll'){const f=fileURLToPath(new URL('../app/server/telegram-poll.ts',import.meta.url));const pm=new Module(f);pm.require=pollMod.require;pm._compile(ts.transpileModule(readFileSync(f,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,f);return pm.exports;}
- if(spec==='@/app/server/telegram')return {telegramCall:async()=>({})};
+ if(spec==='@/app/server/telegram')return {telegramCall:async(_token,method,body)=>{pollCalls.push({method,body});if(rejectAcknowledgement&&method==='answerCallbackQuery')throw new Error('query is too old');return {};}};
  return require(spec);
 };
 pollMod._compile(ts.transpileModule(readFileSync(pollFile,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,pollFile);
@@ -162,4 +162,19 @@ test('WS2 Telegram callbacks preserve the exact plan choice and custom fill repl
   await pollMod.exports.POST(request('POST'));
   assert.deepEqual(commands.slice(before).map(c=>c[2]),['/ws2enter '+id+' m','/ws2enter '+id+' p 101.25','/ws2close '+id+'m','/ws2pause '+id+'p','/ws2resume '+id+'p']);
  } finally {globalThis.fetch=original;}
+});
+
+test('Expired Telegram acknowledgements do not discard monitor buttons or subsequent updates',async()=>{
+ const original=globalThis.fetch;const before=commands.length;const callsBefore=pollCalls.length;
+ user={userId:'alice',email:'alice@example.test'};rejectAcknowledgement=true;
+ try{
+  globalThis.fetch=async()=>({ok:true,json:async()=>({ok:true,result:[
+   {update_id:100,callback_query:{id:'expired-monitor',data:'ws2fill:'+ 'a'.repeat(24)+':p',from:{id:123456},message:{date:1,chat:{id:123456}}}},
+   {update_id:101,callback_query:{id:'expired-list',data:'tradecentre',from:{id:123456},message:{date:1,chat:{id:123456}}}},
+  ]})});
+  const response=await pollMod.exports.POST(request('POST'));assert.equal(response.status,200);
+  assert.ok(pollCalls.slice(callsBefore).some(c=>c.method==='sendMessage'&&c.body.reply_markup.force_reply&&c.body.text.includes('WS2 fill')));
+  assert.equal(commands.length,before+1);assert.equal(commands.at(-1)[2],'/tradecentre');
+  await pollMod.exports.POST(request('POST'));assert.equal(commands.length,before+1,'duplicate click remains deduplicated');
+ }finally{globalThis.fetch=original;rejectAcknowledgement=false;}
 });

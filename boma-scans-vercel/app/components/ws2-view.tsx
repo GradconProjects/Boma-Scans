@@ -211,6 +211,7 @@ export function Ws2View() {
   const [tab, setTab] = useState<"board" | "analyse" | "log" | "method">("board");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [monitorIds, setMonitorIds] = useState<Record<string,string|null>>({});
+  const [monitorError, setMonitorError] = useState("");
   const [monitorId, setMonitorId] = useState<string | null>(null);
   const [telegramStatus, setTelegramStatus] = useState("");
   const [coin, setCoin] = useState(""); const [busy, setBusy] = useState(""); const [error, setError] = useState(""); const [result, setResult] = useState<Ws2Result | null>(null);
@@ -218,7 +219,7 @@ export function Ws2View() {
   const analyse = useCallback(async (c: string) => {
     const clean = c.trim(); if (!clean) return;
     setBusy(clean); setError(""); setTelegramStatus("");
-    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; monitorId?: string | null; monitorIds?: Record<string,string|null>; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setMonitorIds(d.monitorIds ?? {}); setMonitorId(d.monitorId ?? null); setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); window.setTimeout(() => document.getElementById("ws2-entry-plans")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); void load(); } else setError(d.error ?? "Analysis failed."); }
+    try { const d = await (await fetch("/api/ws2", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "analyse", coin: clean }) })).json() as { result?: Ws2Result; monitorId?: string | null; monitorIds?: Record<string,string|null>; monitorErrors?: string[]; error?: string; telegram?: { sent: number; errors: string[]; skipped?: number } }; if (d.result) { setMonitorError((d.monitorErrors ?? []).join(" ")); setMonitorIds(d.monitorIds ?? {}); setMonitorId(d.monitorId ?? null); setTelegramStatus(d.telegram?.sent ? "Analysis sent to Telegram." : d.telegram?.errors.join(" ") || "Telegram delivery was not confirmed."); setResult(d.result); setTab("analyse"); window.setTimeout(() => document.getElementById("ws2-entry-plans")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); void load(); } else setError(d.error ?? "Analysis failed."); }
     catch { setError("Analysis failed."); } finally { setBusy(""); }
   }, [load]);
   useEffect(() => { void load(); const c = new URLSearchParams(window.location.search).get("coin"); if (c) { setCoin(c); void analyse(c); } }, [load, analyse]);
@@ -288,6 +289,7 @@ export function Ws2View() {
           <span className="text-slate-500">Scheduler: {overview?.schedule ? (overview.schedule.ok ? "running" : "not registered" + (overview.schedule.error ? " (" + overview.schedule.error + ")" : "")) : "not available here"}</span>
         </div>
       </div>}
+      {monitorError && <p role="alert" className="rounded-xl border border-amber-300/40 p-4 text-amber-100">{monitorError}</p>}
       {result ? <ResultView r={result} planId={monitorId} monitorIds={monitorIds}/> : <p className="rounded-2xl border border-white/[0.08] bg-slate-950/40 p-4 text-sm text-slate-400">Type a coin and press Analyse. Nothing is traded; this system only analyses and records.</p>}
     </section>}
 

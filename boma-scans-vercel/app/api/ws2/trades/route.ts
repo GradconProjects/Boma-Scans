@@ -16,7 +16,11 @@ export async function POST(request: NextRequest) {
   if (text.length > 2048) return reply({ error: "Request too large." }, 413);
   try {
     const body = JSON.parse(text) as { action?: string; id?: string; kind?: string; fill?: unknown };
-    if (body.action === "pause" || body.action === "resume") return reply({ trade: await setTradeMonitoring(String(body.id ?? ""), body.action === "resume") });
+    if (body.action === "pause" || body.action === "resume") {
+      const trade = await setTradeMonitoring(String(body.id ?? ""), body.action === "resume");
+      const schedule = body.action === "resume" ? await ensureSchedule(request.nextUrl.origin).catch(() => null) : null;
+      return reply({ trade, schedule });
+    }
     if (body.action === "close") { await closeTrade(String(body.id ?? "")); return reply({ ok: true }); }
     if (body.action !== "enter" || !["pullback", "market"].includes(body.kind ?? "")) return reply({ error: "Choose a saved pullback or market plan." }, 400);
     if (body.fill !== undefined && (typeof body.fill !== "number" || !Number.isFinite(body.fill))) return reply({ error: "Enter a valid fill price." }, 400);
